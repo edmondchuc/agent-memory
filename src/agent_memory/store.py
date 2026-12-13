@@ -1,0 +1,190 @@
+"""Memory operations. Writers construct updated indexes under the store lock."""
+
+import re
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+from . import okf
+from .files import StoreError, check, directory, read, write
+from .projects import Project, Registry
+
+SCOPES = ["- [Global](global/index.md)", "- [Projects](projects/index.md)"]
+PREVIEW_BYTES = 2048
+
+
+class Store:
+    def __init__(self, home: Path):
+        self.registry = Registry(home)
+        self.bundle = home / "memory"
+        self.global_dir = self.bundle / "global"
+        self.projects = self.bundle / "projects"
+
+    def require_init(self) -> None:
+        if not self.registry.path.exists():
+            raise StoreError("missing config.json, run agent-memory init")
+
+    def project_lines(self, extra: Project | None = None) -> list[str]:
+        ids = set(self.registry.projects)
+        if extra:
+            ids.add(extra.id)
+        return [f"- [{key}]({key}/index.md)" for key in sorted(ids)]
+
+    def indexes(self) -> dict[Path, str]:
+        result = {
+            self.bundle: okf.index_text(self.bundle, "Agent memory", SCOPES, root=True),
+            self.projects: okf.index_text(
+                self.projects, "Projects", self.project_lines()
+            ),
+        }
+        for folder in [
+            self.global_dir,
+            *(self.projects / key for key in self.registry.projects),
+        ]:
+            result[folder] = okf.index_text(folder, folder.name, okf.listing(folder))
+        return result
+
+    def initialise(self, *, reindex: bool = False) -> None:
+        if reindex:
+            self.require_init()
+        check(self.projects)
+        if (
+            not self.registry.path.exists()
+            and self.projects.is_dir()
+            and any(p.is_dir() for p in self.projects.iterdir())
+        ):
+            raise StoreError(
+                "missing config.json for existing projects, restore the registry"
+            )
+        plans = self.indexes()
+        if not self.registry.path.exists():
+            self.registry.save()
+        for folder, text in plans.items():
+            directory(folder)
+            path = folder / "index.md"
+            if not path.exists() or (reindex and read(path) != text):
+                write(path, text)
+
+    def provision(self, project: Project) -> Path:
+        self.require_init()
+        folder = self.projects / project.id
+        index = okf.index_text(folder, project.id, okf.listing(folder))
+        parent = okf.index_text(self.projects, "Projects", self.project_lines(project))
+        self.registry.remember(project)
+        directory(folder)
+        if not (folder / "index.md").exists():
+            write(folder / "index.md", index)
+        write(self.projects / "index.md", parent)
+        return folder
+
+    def scope(self, scope: str, cwd: Path) -> tuple[Path, Project | None]:
+        self.require_init()
+        if scope == "global":
+            return self.global_dir, None
+        project = self.registry.resolve(cwd)
+        if project is None:
+            raise StoreError("unregistered project, run agent-memory project init")
+        return self.projects / project.id, project
+
+    def mutate(
+        self,
+        action: str,
+        scope: str,
+        cwd: Path,
+        name: str,
+        fields: dict[str, str],
+        body: str | None,
+    ) -> Path:
+        folder, project = self.scope(scope, cwd)
+        path = okf.concept_path(folder, name)
+        if action == "add":
+            if path.exists():
+                raise StoreError(f"memory already exists: {name}")
+            content = okf.render(fields, body or "")
+        elif action == "update":
+            if not fields and body is None:
+                raise StoreError("supply a field or body to update")
+            meta, old_body = okf.parse(read(path))
+            meta.update(fields)
+            content = okf.render(meta, old_body if body is None else body)
+        elif action == "remove":
+            if not path.is_file():
+                raise StoreError(f"memory does not exist: {name}")
+            content = None
+        else:
+            raise StoreError(f"unknown mutation: {action}")
+        lines = okf.listing(folder, change=(name, content))
+        index = okf.index_text(folder, folder.name, lines)
+        if project and (
+            project.id not in self.registry.projects or not folder.exists()
+        ):
+            self.provision(project)
+        if content is None:
+            path.unlink()
+        else:
+            write(path, content)
+        write(folder / "index.md", index)
+        return path
+
+    def preview(self, folder: Path) -> dict[str, str]:
+        path = folder / "index.md"
+        _, entries, _ = okf.managed(read(path))
+        for line in entries.splitlines():
+            match = re.fullmatch(r"- \[[^\]]*\]\(([^)]+)\.md\) — .*", line)
+            if not match or not okf.concept_path(folder, match[1]).is_file():
+                raise StoreError(f"invalid entry in {path}")
+        result = {"index": str(path)}
+        if len(entries.encode()) <= PREVIEW_BYTES:
+            result["entries"] = entries
+        return result
+
+    def discover(self, cwd: Path) -> tuple[dict, list[str]]:
+        self.require_init()
+        result = {}
+        warnings = []
+        try:
+            result["global"] = self.preview(self.global_dir)
+        except (OSError, ValueError) as exc:
+            warnings.append(str(exc))
+        try:
+            project = self.registry.resolve(cwd)
+            if project and project.id in self.registry.projects:
+                result["project"] = self.preview(self.projects / project.id)
+        except (OSError, ValueError) as exc:
+            warnings.append(str(exc))
+        return result, warnings
+
+    def validate(self) -> list[str]:
+        self.require_init()
+        errors = []
+        try:
+            expected = self.indexes()
+        except (OSError, ValueError) as exc:
+            return [str(exc)]
+        for folder, text in expected.items():
+            path = folder / "index.md"
+            if not path.is_file() or read(path) != text:
+                errors.append(f"missing or stale index: {path}")
+        for folder in (self.bundle, self.projects):
+            if folder.is_dir():
+                for item in folder.iterdir():
+                    check(item)
+                    if item.is_dir() and item not in expected:
+                        errors.append(f"unregistered directory: {item}")
+        for folder in expected:
+            for path in folder.glob("*.md"):
+                for link in re.findall(r"\]\(([^)]+)\)", read(path)):
+                    uri = urlsplit(link)
+                    if uri.scheme or uri.netloc or not uri.path:
+                        continue
+                    target = unquote(uri.path)
+                    base = self.bundle if target.startswith("/") else folder
+                    candidate = base / target.lstrip("/")
+                    if ".." in candidate.parts or not candidate.is_relative_to(
+                        self.bundle
+                    ):
+                        errors.append(f"unsafe link in {path}: {link}")
+                        continue
+                    check(candidate)
+                    if not candidate.exists():
+                        errors.append(f"broken link in {path}: {link}")
+        return errors

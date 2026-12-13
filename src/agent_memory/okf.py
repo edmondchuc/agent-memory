@@ -1,0 +1,123 @@
+"""Markdown concepts and generated sections of OKF v0.3 indexes."""
+
+import re
+from io import StringIO
+from pathlib import Path
+from typing import Any
+
+from ruamel.yaml import YAML
+from ruamel.yaml.error import YAMLError
+
+from .files import StoreError, check, read
+
+START = "<!-- agent-memory:start -->"
+END = "<!-- agent-memory:end -->"
+ROOT_HEADER = '---\nokf_version: "0.3"\n---\n'
+RESERVED = {"index", "log"}
+
+
+def concept_path(folder: Path, name: str) -> Path:
+    if name in RESERVED or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,119}", name):
+        raise StoreError(f"invalid or reserved memory ID: {name!r}")
+    path = folder / f"{name}.md"
+    check(path)
+    return path
+
+
+def split_document(text: str) -> tuple[dict[str, Any], str]:
+    match = re.match(r"\A---\n(.*?)^---(?:\n|\Z)", text, re.MULTILINE | re.DOTALL)
+    if not match:
+        raise StoreError("missing YAML frontmatter delimiters")
+    yaml = YAML()
+    yaml.preserve_quotes = True
+    try:
+        meta = yaml.load(match[1])
+    except (YAMLError, ValueError, RecursionError) as exc:
+        raise StoreError("invalid YAML frontmatter") from exc
+    if not isinstance(meta, dict):
+        raise StoreError("frontmatter must be a mapping")
+    return meta, text[match.end() :]
+
+
+def parse(text: str) -> tuple[dict[str, Any], str]:
+    meta, body = split_document(text)
+    for field in ("type", "title", "description"):
+        if not isinstance(meta.get(field), str) or not meta[field].strip():
+            raise StoreError(f"missing or empty {field}")
+    if not body.strip():
+        raise StoreError("empty memory body")
+    return meta, body
+
+
+def render(meta: dict[str, Any], body: str) -> str:
+    stream = StringIO()
+    YAML().dump(meta, stream)
+    text = f"---\n{stream.getvalue()}---\n{body}"
+    if not text.endswith("\n"):
+        text += "\n"
+    parse(text)
+    return text
+
+
+def plain(text: str) -> str:
+    # Metadata cannot insert extra index lines, links or managed boundaries.
+    return re.sub(r"[\\\[\]()<>]", "", " ".join(text.split()))
+
+
+def listing(folder: Path, *, change: tuple[str, str | None] | None = None) -> list[str]:
+    check(folder)
+    entries = {}
+    for path in folder.iterdir() if folder.exists() else ():
+        check(path)
+        if path.is_dir():
+            raise StoreError(f"unexpected directory in flat scope: {path}")
+        if path.suffix != ".md" or path.stem in RESERVED:
+            continue
+        concept_path(folder, path.stem)
+        entries[path.stem] = read(path)
+    if change:
+        name, content = change
+        if content is None:
+            entries.pop(name)
+        else:
+            entries[name] = content
+    lines = []
+    for name, text in sorted(entries.items()):
+        try:
+            meta, _ = parse(text)
+        except StoreError as exc:
+            raise StoreError(f"{name}.md: {exc}") from exc
+        lines.append(
+            f"- [{plain(meta['title'])}]({name}.md) — {plain(meta['description'])}"
+        )
+    return lines
+
+
+def managed(text: str) -> tuple[str, str, str]:
+    before, start, rest = text.partition(START)
+    block, end, after = rest.partition(END)
+    if not (start and end) or text.count(START) != 1 or text.count(END) != 1:
+        raise StoreError("missing or malformed managed index markers")
+    return before, block.strip(), after
+
+
+def index_text(
+    folder: Path, heading: str, lines: list[str], *, root: bool = False
+) -> str:
+    path = folder / "index.md"
+    check(path)
+    if path.exists():
+        text = read(path)
+        if root:
+            if split_document(text)[0].get("okf_version") != "0.3":
+                raise StoreError(f"expected okf_version 0.3 in {path}")
+        elif text.startswith("---\n"):
+            raise StoreError(f"unexpected subdirectory frontmatter in {path}")
+        if START in text or END in text:
+            before, _, after = managed(text)
+        else:
+            before, after = text.rstrip() + "\n\n", "\n"
+    else:
+        before = (ROOT_HEADER if root else "") + f"# {heading}\n\n"
+        after = "\n"
+    return before + START + "\n" + "\n".join(lines) + "\n" + END + after

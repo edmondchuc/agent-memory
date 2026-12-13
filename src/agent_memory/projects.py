@@ -1,0 +1,118 @@
+"""Resolve checkout identities without writing to the working tree."""
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+from .files import StoreError, check, read, write
+
+
+@dataclass(frozen=True)
+class Project:
+    kind: str
+    root: Path
+
+    @property
+    def id(self) -> str:
+        label = self.root.parent.name if self.root.name == ".git" else self.root.name
+        slug = re.sub("[^a-z0-9]+", "-", label.lower()).strip("-")[:60]
+        digest = hashlib.sha256(os.fsencode(self.root)).hexdigest()
+        return f"{slug or 'project'}-{digest[:16]}"
+
+    def record(self) -> dict[str, str]:
+        return {"kind": self.kind, "root": str(self.root)}
+
+
+def git_common_dir(cwd: Path) -> Path | None:
+    ceilings = os.environ.get("GIT_CEILING_DIRECTORIES", "").split(os.pathsep)
+    for parent in (cwd, *cwd.parents):
+        if parent != cwd and str(parent) in ceilings:
+            return None
+        marker = parent / ".git"
+        if marker.exists(follow_symlinks=False):
+            break
+    else:
+        return None
+    # Ignore an inherited checkout, for example when called from a Git hook.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    # Do not allow a damaged nested checkout to resolve to an enclosing repo.
+    env["GIT_CEILING_DIRECTORIES"] = str(marker.parent.parent)
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            cwd=cwd,
+            env=env,
+            capture_output=True,
+            check=True,
+            timeout=5,
+        )
+        common = Path(os.fsdecode(result.stdout.removesuffix(b"\n")))
+        if common.is_absolute() and common.is_dir():
+            return common.resolve(strict=True)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise StoreError(f"cannot resolve Git identity at {marker}: {exc}") from exc
+    raise StoreError(f"invalid Git common directory at {marker}")
+
+
+class Registry:
+    def __init__(self, home: Path):
+        self.path = home / "config.json"
+        self.projects_dir = home / "memory" / "projects"
+        check(self.path)
+        self.config = {"projects": {}}
+        if self.path.exists():
+            self.config = json.loads(read(self.path))
+        if not isinstance(self.config, dict) or not isinstance(
+            self.config.get("projects"), dict
+        ):
+            raise StoreError("invalid config.json: expected a projects mapping")
+        self.projects: dict[str, Project] = {}
+        for key, record in self.config["projects"].items():
+            if (
+                not isinstance(record, dict)
+                or record.get("kind") not in ("git", "directory")
+                or not isinstance(record.get("root"), str)
+            ):
+                raise StoreError(f"invalid project record: {key}")
+            project = Project(record["kind"], Path(record["root"]))
+            if (
+                not project.root.is_absolute()
+                or ".." in project.root.parts
+                or project.id != key
+            ):
+                raise StoreError(f"invalid project identity or collision: {key}")
+            self.projects[key] = project
+
+    def save(self) -> None:
+        write(self.path, json.dumps(self.config, indent=2, sort_keys=True) + "\n")
+
+    def resolve(self, path: Path, *, register: bool = False) -> Project | None:
+        cwd = path.expanduser().resolve(strict=True)
+        if not cwd.is_dir():
+            raise StoreError(f"expected a directory: {cwd}")
+        common = git_common_dir(cwd)
+        if common:
+            project = Project("git", common)
+        elif register:
+            project = Project("directory", cwd)
+        else:
+            roots = {p.root: p for p in self.projects.values() if p.kind == "directory"}
+            return next((roots[p] for p in (cwd, *cwd.parents) if p in roots), None)
+        known = self.projects.get(project.id)
+        location = self.projects_dir / project.id
+        check(location)
+        if known != project and (known is not None or location.exists()):
+            raise StoreError(
+                f"project identity collision or unregistered store: {project.id}"
+            )
+        return project
+
+    def remember(self, project: Project) -> None:
+        if project.id not in self.projects:
+            self.config["projects"][project.id] = project.record()
+            self.save()
+            self.projects[project.id] = project
