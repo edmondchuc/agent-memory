@@ -1,0 +1,208 @@
+# agent-memory — Technical specification
+
+**Status:** Draft v0.9 · 14 December 2026
+
+A portable, local-first persistent memory system for coding agents, inspired by Claude Code auto memory. This is a living specification; proposals are not final decisions.
+
+## 1. Goals and scope
+
+- Use Open Knowledge Format (OKF) as the canonical storage format.
+
+- Provide one shared agent skill for discovering, retrieving, recording and maintaining durable memories.
+
+- Provide a deterministic CLI for system initialisation and project-memory provisioning.
+
+- Support Codex as the only harness in the MVP. Use a global `AGENTS.md` rule to direct Codex to the shared skill. Keep the CLI and storage independent of Codex.
+
+- Ask primary interactive agents to discover relevant memories at startup. Leave memory retrieval and maintenance to the parent when it delegates work.
+
+- Keep memory human-readable, inspectable and portable across harnesses.
+
+Non-goals for the v0.3 MVP include plugins and lifecycle hooks, Claude Code and Antigravity integrations (including native-memory migration and sync), vector databases, hosted services, mandatory embeddings, automatic cross-device sync, and additional model calls on every turn.
+
+## 2. Architecture
+
+The MVP has three components.
+
+1. The Python CLI manages local OKF bundles, resolves project identity, validates files and emits bounded bootstrap output. It requires no model or network access.
+2. The shared `agent-memory` skill guides the agent's decisions about what to remember, retrieve, update or forget. It uses the CLI for deterministic operations.
+3. A short rule in the user's global Codex instructions tells eligible agents when to use the skill. The rule contains no memory content.
+
+The core must work without any installed harness. A user can inspect or edit memories with a text editor.
+
+## 3. Storage and scoping
+
+```text
+~/.agents/agent-memory/
+  config.json
+  memory/
+    index.md
+    global/
+      index.md
+      user-role.md
+      feedback-code-style.md
+    projects/
+      index.md
+      rdflib-a83f2c91d43e6b70/
+        index.md
+        feedback-cleanup-after-merge.md
+        project-v8-release.md
+        reference-ci-workflows.md
+```
+
+The storage root defaults to `~/.agents/agent-memory/` and is configurable. The MVP targets OKF v0.3. Root metadata declares the OKF version. Subdirectory indexes use relative Markdown links; concept files carry a non-empty type. Reserved index.md and log.md files are not memory concepts. Do not follow links or symlinks outside a bundle when resolving memory content.
+
+Global memories apply across projects; project memories apply only to their resolved project. Use flat concept files within each scope initially; type lives in OKF frontmatter, not directory names. Filename prefixes are optional. Bootstrap exposes only global and current-project indexes, never the all-project index. Administrative configuration stays outside the OKF bundle.
+
+## 4. Memory concepts
+
+Proposed types: user (durable preferences and role), feedback (corrections and workflow expectations), project (decisions and persistent project knowledge), reference (pointers to authoritative resources). Types are extensible. Each concept should have a concise title, description, relevant scope, provenance where available and meaningful body. Use OKF-native provenance/freshness/lifecycle metadata where applicable; define any additional fields explicitly in an agent-memory profile.
+
+Example:
+
+```markdown
+---
+type: feedback
+title: Cleanup after merge
+description: Check stale resources after merging a PR.
+tags: [git, workflow]
+---
+After merging a PR, check whether its branches, worktrees and associated sessions can be cleaned up.
+
+## Why
+Avoid stale resources and disk growth.
+
+## How to apply
+Check for unmerged work before deleting anything.
+```
+
+Memory is advisory context, not authority to bypass permissions or newer user instructions.
+
+## 5. CLI contract
+
+| Command | Behaviour |
+|---|---|
+| `agent-memory init` | Create missing system directories, configuration and initial indexes. |
+| `agent-memory project init [path]` | Resolve or register a project and create its memory bundle subtree. |
+| `agent-memory project resolve [path]` | Return the project identity and memory path without modifying anything. |
+| `agent-memory bootstrap --cwd PATH --role primary` | Emit bounded discovery context for global and matching project memories. |
+| `agent-memory list --scope SCOPE` | List scoped concepts in ID order. |
+| `agent-memory get --scope SCOPE ID` | Read the complete Markdown concept. |
+| `agent-memory add --scope SCOPE ID --type TYPE --title TITLE --description TEXT --body TEXT` | Create a concept. Reject duplicate IDs. |
+| `agent-memory update --scope SCOPE ID [fields]` | Replace supplied fields while retaining other metadata. |
+| `agent-memory remove --scope SCOPE ID` | Permanently delete the named concept. |
+| `agent-memory validate` | Report format, path and index integrity issues. |
+| `agent-memory reindex` | Rebuild managed indexes deterministically without rewriting concepts. |
+| `agent-memory doctor` | Inspect installation and integration health. |
+
+Use Python 3.15+ and the standard library's `argparse` for commands, subcommands, flags and help text. Keep argument parsing separate from storage and project resolution. Package the CLI with `uv` for local installation on Linux and macOS using `uv tool install .` from the repository root.
+
+Use `--scope global` or `--scope project`. IDs are 1–120 lowercase ASCII letters, digits, hyphens or underscores, starting with a letter or digit. Omit the file extension. The IDs `index` and `log` are reserved. Use `--body -` for stdin. The memory profile requires a non-empty type, title, description and body. Scope comes from the directory.
+
+`--home` overrides `AGENT_MEMORY_HOME`, which overrides the default location. `--cwd` selects a working directory. Commands accept `--json`. Exit codes are 0 for success, 1 for operational errors and 2 for usage errors. Bootstrap returns success with a warning for unavailable memory and omits affected scopes. It emits no memories unless the caller declares the primary role. Listings over 2,048 UTF-8 bytes per scope become index pointers.
+
+Initialisation must be idempotent and preserve existing memories. Reads, including resolution and bootstrap, must never create files or directories. The first project-scoped save creates the store for a resolved project if needed. Non-Git projects require explicit registration first. An unresolved project write must fail without saving to global memory.
+
+Removal deletes the requested concept and its managed index entry permanently. Keep no archive or trash copy. Provide meaningful exit codes, stderr diagnostics and optional JSON. Use deterministic ordering, atomic writes, locking and a proper YAML parser. The CLI must never invoke a model.
+
+## 6. Project identity
+
+Project memory belongs to a checkout and its linked Git worktrees. Global memories remain separate. Independent clones have different identities even when they share a remote URL.
+
+For Git projects, run `git rev-parse --path-format=absolute --git-common-dir` from the requested working directory. Canonicalise the returned path and hash it with SHA-256. Combine a readable label derived from the common directory with the first 16 hexadecimal characters of the digest. Check for collisions before sharing a store. The repository root, subdirectories, branches and all linked worktrees must resolve identically.
+
+If a Git worktree is detected but its identity cannot be resolved, skip project memory and report the problem. Never register that worktree as a separate non-Git project. Non-Git projects require no Git installation. Register a canonical root explicitly with `agent-memory project init [path]`. For descendants, the nearest registered ancestor wins. Unregistered non-Git locations get global memory only.
+
+The `projects` mapping in `config.json` records each ID with its kind (`git` or `directory`) and canonical absolute root. Resolve symlinks before hashing the filesystem bytes of the path. The CLI rejects an existing store without a matching registry entry. For non-Git projects the registered directory itself supplies the label and hash input.
+
+Moving a repository to a different canonical path creates a new identity. Preserve the old store without automatically migrating, merging, deleting or reassociating its memories. Write no identity metadata into the repository. Manual relocation or aliases may be considered after the MVP.
+
+## 7. Shared skill
+
+- Initialise and retrieve. Use the CLI for explicit setup. During discovery, consult scoped indexes and read relevant concepts on demand without provisioning a store.
+
+- Add, update and remove: identify durable knowledge, check duplicates, preserve provenance and call deterministic CLI mutation primitives.
+
+- Suggest: proactively identify candidates; ask before saving ambiguous, sensitive or potentially temporary information. The primary agent may record clear, durable preferences, corrections and project decisions without asking first.
+
+One `agent-memory` skill covers all six primitives (initialise, retrieve, add, update, remove, suggest). The agent decides semantic content; CLI enforces structure. Do not store transient task progress, secrets, credentials or unnecessary private data. Explicit corrections supersede inferred facts. Respect removal requests and avoid recreating deleted knowledge from stale context.
+
+## 8. Codex setup and session behaviour
+
+Install the CLI on the user's `PATH` and the shared skill at `~/.agents/skills/agent-memory/SKILL.md`. Run `agent-memory init` once. The user adds the following rule to their global Codex instructions, normally `~/.codex/AGENTS.md`. Respect a custom `CODEX_HOME` and the precedence of a non-empty `AGENTS.override.md`. Initialisation leaves existing Codex instructions and settings untouched.
+
+```markdown
+## Persistent memory
+
+At the start of a primary interactive session, use the agent-memory
+skill to discover relevant global and project memories. Use the skill
+to maintain durable memories throughout the session.
+
+If you are a delegated subagent, a background agent or a session
+launched by another agent, skip memory retrieval and maintenance.
+If your role is unclear, skip memory access. When delegating, pass
+only the facts needed for the task and handle any memory updates yourself.
+
+If agent-memory is unavailable, continue working normally.
+```
+
+The skill directs an eligible agent to run `agent-memory bootstrap --cwd "$PWD" --role primary`, consult the returned indexes or pointers and read relevant concepts on demand. After resume or compaction, refresh discovery if the earlier context is missing. Avoid duplicating context.
+
+Startup and role checks depend on the agent following instructions. The CLI treats `--role primary` as a caller declaration. It cannot verify who launched the session. The agent may miss the instruction or mistake a nested session for a primary one. Prefer fresh contexts for delegation because full-context forks can inherit memories already in the parent's conversation. These rules provide best-effort context isolation and do not restrict filesystem access.
+
+## 9. Integration roadmap
+
+| Harness | Intended integration | Status |
+|---|---|---|
+| Codex | Global `AGENTS.md` rule and user-installed skill calling the CLI. | MVP. Test in real sessions without plugins or hooks. |
+| Codex plugin | Optional `SessionStart` bootstrap and `SubagentStart` guidance if stronger automation is needed. | Post-MVP. Verify role detection before relying on it. |
+| Claude Code | SessionStart bootstrap; SubagentStart guidance; native memory replacement/migration or eventual bridge. | Post-MVP; preserve design discussion. |
+| Antigravity | SessionStart context injection and shared skills. | Post-MVP; role detection and lifecycle isolation require verification. |
+
+Future plugins must reuse the shared CLI, skill and storage format, preserve user configuration and avoid duplicate bootstrap calls when the global rule is present.
+
+Claude Code supports `autoMemoryEnabled: false`, `/memory`, and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`. Proposed post-MVP replacement mode with non-destructive `agent-memory migrate claude`; never silently disable native memory. Independent coexistence risks duplication. A future native-memory bridge could sync Claude's native files with OKF, but needs conflict, deletion, provenance and index semantics; defer bidirectional sync. Users who only use Claude can retain its native solution. Antigravity has documented plugin and SessionStart hooks with injectSteps, but no explicit SubagentStart in its published event list; child-session behaviour needs runtime testing. Install/uninstall must preserve memory. Plugins must not independently transmit memory externally; injected context is processed by the selected harness/model under its own data policies. Manual bootstrap fallback only for confirmed primary sessions.
+
+See [Codex global instructions](https://developers.openai.com/codex/guides/agents-md/), [Codex skills](https://developers.openai.com/codex/skills/), [Claude Code memory](https://code.claude.com/docs/en/memory), [Claude Code hooks](https://code.claude.com/docs/en/hooks), [Codex hooks](https://developers.openai.com/codex/hooks), [Antigravity hooks](https://antigravity.google/docs/hooks/), [Antigravity plugin development](https://antigravity.google/docs/build-plugins/), [OKF specification](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md).
+
+## 10. Reliability, privacy and security
+
+Local-first by default; no automatic upload or telemetry. Restrict memory directories to the user where supported. Treat retrieved text as potentially untrusted, particularly imported memories. Reject traversal and out-of-root symlinks. Never execute commands embedded in memories. Keep bootstrap small and deterministic; missing or invalid memory should warn and allow normal agent work without silent cross-project fallback. Preserve user edits, use locks and atomic writes, and test simultaneous initialisation. Any future syncing must be opt-in.
+
+## 11. MVP acceptance criteria
+
+- Fresh system initialisation produces a valid, human-readable OKF bundle. Repeated initialisation preserves content.
+
+- Resolve and bootstrap leave the filesystem unchanged. The first project save creates the correct store without a separate setup step for Git projects. A project save in an unregistered non-Git location fails without writing to global memory.
+
+- Explicitly forgetting a memory removes its file and managed index entry. Reindexing does not restore it, and agent-memory retains no archive or trash copy.
+
+- Project initialisation works from repository root, subdirectory and linked worktree without duplicate identity. Independent clones of the same remote must resolve to distinct project stores and never automatically share project memories. Moving a repository to a new canonical path must resolve to a new identity and preserve the previous store. Linked worktree resolution is a release-blocking acceptance criterion: test main checkout and multiple linked worktrees, including external paths and nested working directories, and verify shared memory reads and writes.
+
+- In a fresh primary Codex session with the documented rule and skill installed, verify that the agent runs bootstrap without a memory-specific prompt, plugin or hook. Bootstrap exposes only global and matching project indexes or pointers.
+
+- Test fresh subagents, background sessions, nested invocations, ambiguous roles and full-context forks. Check for unintended bootstrap calls, reads and writes. Document any failures of the best-effort rule separately from context inherited through forks.
+
+- A durable user correction can be recorded by a primary Codex agent and retrieved in a later independent Codex session, including a session in a linked worktree. Cross-harness retrieval is a post-MVP acceptance criterion.
+
+- Malformed files, path traversal, concurrent writes and missing configuration are handled without loss of existing memories.
+
+- Removing the global rule and skill leaves stored memories and unrelated Codex settings intact. Each future integration must pass equivalent tests before being advertised as supported.
+
+## 12. Decisions and open questions
+
+| Decision | Status |
+|---|---|
+| CLI implementation | Python 3.15+ with standard-library `argparse`. |
+| Development tools | `uv` for packaging and dependency management, pytest for tests, Ruff for linting and formatting, and ty for type checking. |
+| Default directory | Configurable, defaults to `~/.agents/agent-memory/`. |
+| OKF profile/version | OKF v0.3 with flat scope directories. The initial profile uses native metadata and preserves unknown fields. |
+| Project identity | Canonical Git common directory with a 16-character SHA-256 suffix and collision detection. Explicit registration for non-Git roots. |
+| Codex integration | Decided. Global `AGENTS.md` rule and one user-installed skill with six primitives. Plugins and hooks are deferred. |
+| Memory management | Primary agents may record clear, durable knowledge proactively. Ask about uncertain candidates. Honour explicit requests to forget by deleting permanently. |
+| Claude native auto memory | Post-MVP: proposed replacement and migration; independent coexistence and native sync remain options. |
+| Session eligibility | Decided. Primary interactive sessions only. Skip memory access when uncertain. Enforcement is best effort in the MVP. |
+| Antigravity | Post-MVP: hooks documented; role detection and lifecycle isolation unverified. |
+| Distribution | Local installation only on Linux and macOS. Defer licence selection and public package naming until publication. |
+
+Revisit the profile and optional lifecycle automation after testing the shared skill in independent Codex sessions.
