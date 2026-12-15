@@ -11,6 +11,8 @@ Respect the configured role and mode. Skip disabled sessions. In read-only mode 
 
 ## Discover and retrieve
 
+In read-write sessions run `agent-memory sync --if-linked` before discovery. This can publish pending edits on previously linked projects. Skip it for a read-only inspection. If sync fails, report the failure and continue with available local memory, which may be stale. Never configure a remote or link a project without an explicit request.
+
 Once per eligible session, run `agent-memory bootstrap --cwd "$PWD" --role "${AGENT_MEMORY_ROLE:-primary}"` in the target working directory. Repeat if the project changes or if context is missing after resume or compaction. If the CLI or store is unavailable, continue the task without memory. Do not initialise anything just to read it.
 
 Use the returned listings. For large indexes, narrow the search with `agent-memory list --scope project --query TERM --limit 10`, optionally using `--type TYPE` or `--offset N`. Change scope only when eligible. Avoid loading a whole index at startup. Retrieve only relevant concepts with `agent-memory get --scope project ID`, using the filename without `.md`. Use the same working directory for every project operation. Never browse other projects.
@@ -38,3 +40,7 @@ MEMORY
 ```
 
 Use `agent-memory update --scope project ID --body -` with the full replacement body or change individual metadata flags. For an explicit request to forget a known memory, run `agent-memory remove --scope project ID` in the correct scope. Clarify an ambiguous target. Do not recreate forgotten knowledge from stale context. Report failed writes honestly.
+
+## Linked projects
+
+Linked project changes publish automatically. Keep machine-local details out of project concepts. For a conflict, compare the local concept with `agent-memory sync show ID`. Resolve only with a clear choice from the user. Never restore a deleted concept from an older edit. Check `agent-memory sync status` before finishing a linked task and report any pending or conflicting IDs. An offline save can disappear with a disposable workspace.

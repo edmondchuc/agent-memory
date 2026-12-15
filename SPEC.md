@@ -1,10 +1,10 @@
 # agent-memory — Technical specification
 
-**Status:** Draft v0.12 · 16 December 2026
+**Status:** Draft v0.13 · 16 December 2026
 
 A portable, local-first persistent memory system for coding agents, inspired by Claude Code auto memory. This is a living specification; proposals are not final decisions.
 
-Sections 1–11 describe the local MVP. Section 12 records the agreed design for the next phase. Cloud access and Git synchronisation are planned capabilities.
+Sections 1–11 cover the local core. Section 12 covers task ownership and opt-in Git synchronisation. Local tests exercise separate task stores against temporary Git remotes. Live Codex Cloud validation is pending.
 
 ## 1. Goals and scope
 
@@ -26,7 +26,7 @@ Non-goals for the v0.3 MVP include plugins and lifecycle hooks, Claude Code and 
 
 The MVP has three components.
 
-1. The Python CLI manages local OKF bundles, resolves project identity, validates files and emits bounded bootstrap output. It requires no model or network access.
+1. The Python CLI manages local OKF bundles, resolves project identity, validates files and emits bounded bootstrap output. Local operations require no model or network access. Linked projects use Git for synchronisation.
 2. The shared `agent-memory` skill guides the agent's decisions about what to remember, retrieve, update or forget. It uses the CLI for deterministic operations.
 3. A short rule in the user's global Codex instructions tells eligible agents when to use the skill. The rule contains no memory content.
 
@@ -58,7 +58,7 @@ Global memories apply across projects; project memories apply only to their reso
 
 ## 4. Memory concepts
 
-Proposed types: user (durable preferences and role), feedback (corrections and workflow expectations), project (decisions and persistent project knowledge), reference (pointers to authoritative resources). Types are extensible. Each concept should have a concise title, description, relevant scope, provenance where available and meaningful body. Use OKF-native provenance/freshness/lifecycle metadata where applicable; define any additional fields explicitly in an agent-memory profile.
+Suggested types include user (durable preferences and role), feedback (corrections and workflow expectations), project (decisions and persistent project knowledge), reference (pointers to authoritative resources). Types are extensible. Each concept should have a concise title, description, relevant scope, provenance where available and meaningful body. Use OKF-native provenance/freshness/lifecycle metadata where applicable; define any additional fields explicitly in an agent-memory profile.
 
 Example:
 
@@ -78,7 +78,9 @@ Avoid stale resources and disk growth.
 Check for unmerged work before deleting anything.
 ```
 
-Memory is advisory context, not authority to bypass permissions or newer user instructions.
+On creation and substantive updates, record UTC edit time in `generated.at` and identify the CLI as `generated.by: process:agent-memory`. Each distinct `--source` appends a `sources[].resource` entry. Preserve existing metadata. Identical updates, reindexing and synchronisation leave the timestamp unchanged. Honour `stale_after` for expiry independently of edit time. See the [OKF provenance and lifecycle fields](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md#5-provenance-trust-and-lifecycle).
+
+Treat memories as advisory context. Current user instructions and permissions take precedence.
 
 ## 5. CLI contract
 
@@ -93,7 +95,7 @@ Memory is advisory context, not authority to bypass permissions or newer user in
 | `agent-memory get --scope SCOPE ID` | Read the complete Markdown concept. |
 | `agent-memory add --scope SCOPE ID --type TYPE --title TITLE --description TEXT --body TEXT` | Create a concept. Reject duplicate IDs. |
 | `agent-memory update --scope SCOPE ID [fields]` | Replace supplied fields while retaining other metadata. |
-| `agent-memory remove --scope SCOPE ID` | Permanently delete the named concept. |
+| `agent-memory remove --scope SCOPE ID` | Delete the active concept. Git history may retain past versions. |
 | `agent-memory validate` | Report format, path and index integrity issues. |
 | `agent-memory reindex` | Rebuild managed indexes deterministically without rewriting concepts. |
 | `agent-memory doctor` | Inspect installation and integration health. |
@@ -102,11 +104,11 @@ Use Python 3.15+ and the standard library's `argparse` for commands, subcommands
 
 Use `--scope global` or `--scope project`. IDs are 1–120 lowercase ASCII letters, digits, hyphens or underscores, starting with a letter or digit. Omit the file extension. The IDs `index` and `log` are reserved. Use `--body -` for stdin. The memory profile requires a non-empty type, title, description and body. Scope comes from the directory.
 
-`--home` overrides `AGENT_MEMORY_HOME`, which overrides the default location. `--cwd` selects a working directory. Commands accept `--json`. Exit codes are 0 for success, 1 for operational errors and 2 for usage errors. Bootstrap returns success with a warning for unavailable memory and omits affected scopes. It emits no memories unless the caller declares the primary role. Bootstrap budgets the combined JSON output at 4,096 UTF-8 bytes by default. Use `--budget` or `AGENT_MEMORY_BUDGET` to change it. Oversized listings fall back to counts and paging hints as space allows.
+`--home` overrides `AGENT_MEMORY_HOME`, which overrides the default location. `--cwd` selects a working directory. Commands accept `--json`. Exit codes are 0 for success, 1 for operational errors and 2 for usage errors. Bootstrap returns success with a warning for unavailable memory and omits affected scopes. It emits no memories unless the caller declares an eligible task role. Bootstrap budgets the combined JSON output at 4,096 UTF-8 bytes by default. Use `--budget` or `AGENT_MEMORY_BUDGET` to change it. Oversized listings fall back to counts and paging hints as space allows.
 
 Initialisation must be idempotent and preserve existing memories. Reads, including resolution and bootstrap, must never create files or directories. The first project-scoped save creates the store for a resolved project if needed. Non-Git projects require explicit registration first. An unresolved project write must fail without saving to global memory.
 
-Removal deletes the requested concept and its managed index entry permanently. Keep no archive or trash copy. Provide meaningful exit codes, stderr diagnostics and optional JSON. Use deterministic ordering, atomic writes, locking and a proper YAML parser. The CLI must never invoke a model.
+Removal deletes the requested local concept and its managed index entry. The CLI keeps no trash copy. See section 12 for Git history. Provide meaningful exit codes, stderr diagnostics and optional JSON. Use deterministic ordering, atomic writes, locking and a proper YAML parser. The CLI must never invoke a model.
 
 ## 6. Project identity
 
@@ -138,8 +140,9 @@ Install the CLI on the user's `PATH` and the shared skill at `~/.agents/skills/a
 ## Persistent memory
 
 At the start of an interactive task or independently assigned cloud
-task you own, use the agent-memory skill to discover relevant global and project memories. Use the skill
-to maintain durable memories throughout the session.
+task you own, use the agent-memory skill to discover relevant memories.
+Cloud tasks use only their linked project. Maintain durable memories
+throughout the session.
 
 Skip memory when delegated, nested, disabled or running unattended
 without an explicitly configured task role. Respect read-only mode.
@@ -149,7 +152,7 @@ only the facts needed for the task and handle any memory updates yourself.
 If agent-memory is unavailable, continue working normally.
 ```
 
-The skill directs an eligible agent to run `agent-memory bootstrap --cwd "$PWD" --role "${AGENT_MEMORY_ROLE:-primary}"`, consult the returned indexes or pointers and read relevant concepts on demand. After resume or compaction, refresh discovery if the earlier context is missing. Avoid duplicating context.
+In read-write sessions the skill first runs `agent-memory sync --if-linked` unless the request is for read-only inspection. The skill then directs an eligible agent to run `agent-memory bootstrap --cwd "$PWD" --role "${AGENT_MEMORY_ROLE:-primary}"`, consult the returned indexes or pointers and read relevant concepts on demand. After resume or compaction, refresh discovery if the earlier context is missing. Avoid duplicating context.
 
 Startup and role checks depend on the agent following instructions. The CLI treats `--role primary` as a caller declaration. It cannot verify who launched the session. The agent may miss the instruction or mistake a nested session for a primary one. Prefer fresh contexts for delegation because full-context forks can inherit memories already in the parent's conversation. These rules provide best-effort context isolation and do not restrict filesystem access.
 
@@ -192,11 +195,11 @@ Local-first by default; no automatic upload or telemetry. Restrict memory direct
 
 - Removing the global rule and skill leaves stored memories and unrelated Codex settings intact. Each future integration must pass equivalent tests before being advertised as supported.
 
-## 12. Next phase — project memory across agents
+## 12. Project memory across agents
 
 Start with personal use. A local checkout and independently assigned Codex Cloud tasks working on the same project should exchange durable knowledge in both directions. An unrelated project should never receive that knowledge. Keep the local MVP usable offline without a remote.
 
-### 12.1. Improve local memory before adding sync
+### 12.1. Memory quality and discovery
 
 - **Selection.** Before saving, check existing memories, repository instructions, code and Git history. Keep information a future agent would otherwise lose. For example, save the reason a downstream consumer depends on a compatibility workaround. Skip a description of the workaround if the code already explains it.
 - **Ownership.** Keep explicit working agreements in `AGENTS.md`, repeatable procedures in skills and operational controls in configuration. A learned preference remains advisory. Suggest an instruction change when a correction should become a permanent rule.
@@ -206,7 +209,7 @@ Start with personal use. A local checkout and independently assigned Codex Cloud
 
 ### 12.2. Determine access by task ownership
 
-The primary agent owns the task assigned by the user. A cloud task can keep that role while running unattended. Apply the following policy to the skill and startup guidance together when cloud support is introduced.
+The primary agent owns the task assigned by the user. A cloud task can keep that role while running unattended. The CLI and skill apply the following policy.
 
 | Agent | Default access |
 |---|---|
@@ -216,7 +219,7 @@ The primary agent owns the task assigned by the user. A cloud task can keep that
 | Scheduled automation | None unless explicitly configured for a scope and mode |
 | Unknown role or unrecognised background session | None |
 
-Support disabled, read-only and read-write modes. Configuration may restrict eligible agents further. Disabled mode skips discovery and persistence. Read-only mode permits retrieval and prevents edits and publication. Test role and mode independently. Consider separate subagent memories only after evaluating the parent-owned workflow.
+Use `AGENT_MEMORY_ROLE=cloud` for independent cloud tasks and `AGENT_MEMORY_ROLE=scheduled` for scheduled runs with an explicit mode. Both require a linked project. Local bootstrap takes `--role primary`. Set `AGENT_MEMORY_MODE` to `disabled`, `read-only` or `read-write` (default). Configuration may restrict eligible agents further. Disabled mode skips discovery and persistence. Read-only mode permits retrieval and prevents edits and publication. Test role and mode independently. Consider separate subagent memories only after evaluating the parent-owned workflow.
 
 ### 12.3. Optional project-only Git synchronisation
 
@@ -247,7 +250,18 @@ Refresh before discovery and before publishing a change. Keep network activity s
 
 When two agents write concurrently, retry independent changes against the new remote revision. Collapse identical writes. Preserve conflicting edits for explicit reconciliation without silently overwriting either version. A stale update must never recreate a deleted memory. Removing a synchronised concept deletes it from active memory, while earlier commits can retain its contents.
 
-### 12.4. Acceptance checks for the next phase
+The CLI uses a temporary bare repository for each attempt. It fetches the current tree on `main` without checking files out. It imports only the linked directory's concepts, preserves existing notes outside managed index sections and regenerates managed entries. The local registry stores a SHA-256 fingerprint per last shared concept. A three-way comparison detects changes on either side. Equal content with different CLI edit times converges. Conflicting edits retain both copies and their common baseline until resolved. Deletions win over concurrent changes to the same memory. The CLI reports the discarded edit. A rejected push retries from a fresh tip up to three attempts in total.
+
+| Command | Behaviour |
+|---|---|
+| `agent-memory remote add origin URL` | Configure one dedicated remote in the local memory registry. |
+| `agent-memory project link KEY` | Associate the current project and immediately exchange existing concepts. |
+| `agent-memory sync [--if-linked]` | Exchange local and remote changes. The flag skips unlinked projects. |
+| `agent-memory sync status` | Report pending IDs, known conflicts and the last confirmed revision without network access. |
+| `agent-memory sync show ID` | Inspect the current remote version of one linked concept. |
+| `agent-memory sync resolve ID --take local\|remote` | Apply the reviewed choice only if the remote version still matches the observed conflict. |
+
+### 12.4. Acceptance checks for project synchronisation
 
 1. Verify that an oversized scope stays within the discovery budget, relevant concepts remain reachable and inspection makes no changes.
 2. Confirm disabled sessions skip memory, read-only sessions cannot publish or mutate, and delegated agents leave persistence to the task owner.

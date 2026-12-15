@@ -50,7 +50,72 @@ agent-memory get --scope project release-checks --json
 agent-memory remove --scope project release-checks
 ```
 
-Removal permanently deletes the selected concept and its generated entry. Use `--body -` on add or update to read Markdown from stdin. Keep sensitive text out of command arguments and never store credentials. For manual edits, leave the generated section between the HTML markers alone. Run `agent-memory reindex` after editing concepts, then `agent-memory validate`. An interrupted write may leave an outdated index. Reindexing rebuilds it from the surviving concepts. If the project registry is lost, restore `config.json` from your own backup before reusing project stores.
+Removal deletes the selected concept and its generated entry. Git history can retain earlier versions of synchronised memories. Use `--body -` on add or update to read Markdown from stdin. Keep sensitive text out of command arguments and never store credentials. For manual edits, leave the generated section between the HTML markers alone. Run `agent-memory reindex` after editing concepts, then `agent-memory validate`. An interrupted write may leave an outdated index. Reindexing rebuilds it from the surviving concepts. If the project registry is lost, restore `config.json` from your own backup before reusing project stores.
+
+## Discovery and maintenance
+
+Use `--source` on add or update for a PR link or short description of the origin. Repeat it to append distinct sources. CLI edits record the time of a substantive change in UTC. The agent decides whether knowledge is worth keeping. Avoid duplicating facts available in code, history or instructions.
+
+```sh
+agent-memory list --scope project --type feedback --query release --limit 10 --offset 0
+agent-memory audit --scope project --json
+```
+
+Bootstrap shares a 4,096-byte budget across scopes. Use `AGENT_MEMORY_BUDGET` or `bootstrap --budget BYTES` to change it. Large scopes get a count and a paging hint when space permits. Audit reports source references, change times, expired or invalid `stale_after` dates, index size and possible duplicates based on matching bodies after whitespace normalisation. It changes nothing.
+
+Set `AGENT_MEMORY_MODE` to `read-write` (default), `read-only` (use the current local snapshot without publishing or refreshing) or `disabled` (skip memory). An unknown role or invalid mode cannot grant access.
+
+## Optional Git sync
+
+Use one dedicated private memory repository for your projects. Each linked checkout maps its local ID to a portable directory such as `projects/rdflib/`. Linked worktrees inherit that mapping. Other clones must opt in separately. Global memories, the local registry and machine-specific IDs stay local.
+
+**Linking immediately exchanges existing project concepts.** Review their complete contents before linking. Any private details you put in a concept, including metadata, will travel with it. Anyone with repository read access can read every project. The CLI scopes what it imports and exposes to a task. It uses a temporary bare repository to fetch the current tree, including other project directories, without checking out files.
+
+### Try two independent tasks locally
+
+Run this from the source checkout after `uv sync --locked`. It uses two isolated homes and a disposable bare remote. The source repository and your configured stores are unchanged.
+
+```sh
+(
+  set -eu
+  export PATH="$PWD/.venv/bin:$PATH"
+  demo=$(mktemp -d)
+  git init --bare -b main "$demo/memory.git"
+  for task in a b; do
+    git init -b main "$demo/$task"
+    export AGENT_MEMORY_HOME="$demo/$task-home"
+    agent-memory init
+    agent-memory remote add origin "$demo/memory.git"
+    agent-memory project link rdflib --cwd "$demo/$task"
+  done
+  export AGENT_MEMORY_HOME="$demo/a-home"
+  agent-memory add --cwd "$demo/a" --scope project review --type feedback \
+    --title 'Release review' --description 'Test offline installation.' \
+    --source 'User correction' --body 'Test the wheel without network access.'
+  export AGENT_MEMORY_HOME="$demo/b-home"
+  agent-memory sync --cwd "$demo/b"
+  agent-memory get --cwd "$demo/b" --scope project review
+)
+```
+
+### Configure a real task
+
+Use a dedicated empty repository or the existing memory bundle on `main`. Configure the environment's Git access for fetch and push. Keep credentials out of the remote URL. During setup, with the CLI installed and the target source checkout as the working directory, run the following with your own remote. For non-Git projects, register the root before linking.
+
+```sh
+agent-memory init
+agent-memory remote add origin "$MEMORY_REPOSITORY_URL"
+agent-memory project link rdflib
+```
+
+For Codex Cloud, perform setup in a private task home before setting `AGENT_MEMORY_ROLE=cloud` for the task. Ensure each independent task has a fresh project link or a matching store and registry. Install the skill and global instruction as above. The cloud role permits only linked project memory. For scheduled tasks use `AGENT_MEMORY_ROLE=scheduled` with an explicit mode. Delegated or nested sessions must skip access. These declarations guide cooperative agents and cannot enforce filesystem isolation.
+
+### Refresh, recover and resolve conflicts
+
+- Run `agent-memory sync --if-linked` before discovery in read-write sessions. An unlinked project skips sync. Bootstrap itself is always local and read-only. There is no background polling.
+- Linked project mutations save locally and immediately try to publish. Manual edits are exchanged on the next sync. A failed push returns a nonzero exit status. Run `agent-memory sync status` to see pending IDs, known conflicts and the last confirmed revision without contacting the remote. Retry with `agent-memory sync`. Pending changes in a disposable workspace can be lost if the workspace disappears.
+- Independent edits merge automatically. A rejected push retries against the updated remote, up to three attempts in total. Deletion wins over a concurrent edit to an existing memory. The result lists those IDs in `deletions_won`. The losing edit is discarded.
+- When two versions differ, compare `agent-memory get --scope project ID` with `agent-memory sync show ID`. Both copies survive until resolution. Edit the local copy to combine them if needed, then use `agent-memory sync resolve ID --take local` to publish it or `--take remote` to accept the remote copy. If the remote changes again, sync and review again first.
 
 ## Development
 
