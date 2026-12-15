@@ -33,7 +33,16 @@ def split_document(text: str) -> tuple[dict[str, Any], str]:
     yaml.preserve_quotes = True
     try:
         meta = yaml.load(match[1])
-    except (YAMLError, ValueError, RecursionError) as exc:
+    # Tagged scalars can fail inside ruamel constructors before a YAMLError.
+    except (
+        YAMLError,
+        ValueError,
+        RecursionError,
+        LookupError,
+        AttributeError,
+        TypeError,
+        ArithmeticError,
+    ) as exc:
         raise StoreError("invalid YAML frontmatter") from exc
     if not isinstance(meta, dict):
         raise StoreError("frontmatter must be a mapping")
@@ -100,7 +109,7 @@ def render(meta: dict[str, Any], body: str) -> str:
 
 def plain(text: str) -> str:
     # Metadata cannot insert extra index lines, links or managed boundaries.
-    return re.sub(r"[\\\[\]()<>]", "", " ".join(text.split()))
+    return re.sub(r"[\\\[\]()<>]", "", " ".join(text.split())).strip() or "…"
 
 
 def concepts(folder: Path) -> dict[str, str]:

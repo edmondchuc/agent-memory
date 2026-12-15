@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import sys
+import unicodedata
 from contextlib import nullcontext
 from pathlib import Path
 
@@ -176,6 +177,11 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
         or getattr(args, "scope", None) == "global"
     ):
         raise StoreError("only linked project memory is available")
+    if command in ("init", "doctor") and home.is_dir() and home.stat().st_mode & 0o077:
+        print(
+            "warning: store permissions allow group or other access, use a private directory",
+            file=sys.stderr,
+        )
     if command == "doctor":
         return {**diagnostics(home), "mode": mode}
     if command == "project resolve":
@@ -236,7 +242,7 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
                 return discovery.audit(folder, args.scope, mode, size)
             result, warnings = store.discover(cwd, project_only=project_only)
             for warning in warnings:
-                print(f"warning: {warning}", file=sys.stderr)
+                print(terminal(f"warning: {warning}"), file=sys.stderr)
             return discovery.bounded(result, size)
         if command in ("get", "list"):
             folder, _ = store.scope(args.scope, cwd)
@@ -285,40 +291,54 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
         return result
 
 
+def terminal(text: str) -> str:
+    """Keep untrusted control sequences out of human-readable output."""
+    return "".join(
+        ascii(ch)[1:-1]
+        if ch not in "\n\t" and unicodedata.category(ch) in ("Cc", "Cf")
+        else ch
+        for ch in text
+    )
+
+
+def emit(*parts: object, end: str = "\n", file=None) -> None:
+    print(terminal(" ".join(map(str, parts))), end=end, file=file)
+
+
 def display(data: dict) -> None:
     for key, value in data.items():
         if key == "content":
-            print(value, end="")
+            emit(value, end="")
         elif key == "errors":
             if value:
-                print("\n".join(value), file=sys.stderr)
+                emit("\n".join(value), file=sys.stderr)
             else:
-                print("Store is valid.")
+                emit("Store is valid.")
         elif key == "memories":
             for note in value:
-                print(
+                emit(
                     f"{note['id']} ({note['type']})  modified {note['modified'] or 'unknown'}"
                 )
                 for source in note["sources"]:
-                    print(f"  source: {source}")
+                    emit(f"  source: {source}")
                 if note["stale"]:
-                    print("  warning: expired or invalid stale_after")
+                    emit("  warning: expired or invalid stale_after")
         elif key == "oversized" and value:
-            print(
+            emit(
                 "warning: index exceeds discovery budget, filter or page results",
                 file=sys.stderr,
             )
         elif key == "entries":
             if value:
-                print("\n".join(value))
+                emit("\n".join(value))
         elif isinstance(value, dict):
-            print(f"{key}: {value.get('index', '')}")
+            emit(f"{key}: {value.get('index', '')}")
             if "count" in value:
-                print(value["count"], value.get("hint", ""))
+                emit(value["count"], value.get("hint", ""))
             elif value.get("entries"):
-                print(value["entries"])
+                emit(value["entries"])
         else:
-            print(f"{key}: {value}")
+            emit(f"{key}: {value}")
 
 
 def main() -> int:
@@ -336,10 +356,10 @@ def main() -> int:
         data = run(args, home, cwd, command)
     except (OSError, ValueError) as exc:
         if command == "bootstrap":
-            print(f"warning: {exc}", file=sys.stderr)
+            print(terminal(f"warning: {exc}"), file=sys.stderr)
             data = {}
         else:
-            print(f"error: {exc}", file=sys.stderr)
+            print(terminal(f"error: {exc}"), file=sys.stderr)
             if as_json:
                 print(json.dumps({"error": str(exc)}))
             return 1

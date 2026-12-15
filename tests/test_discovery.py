@@ -77,3 +77,25 @@ def test_discovery_and_audit(cli, add, home, repo):
     assert report["possible_duplicates"] == [["a", "b", "c"]]
     assert report["memories"][0]["stale"] and report["oversized"]
     assert all(p.stat().st_mtime_ns == mtime for p, mtime in before.items())
+
+
+def test_more_space_cannot_hide_a_scope():
+    from agent_memory.discovery import bounded
+
+    scopes = {
+        key: {"entries": "x" * 512, "index": "x" * 80} for key in ("global", "project")
+    }
+    minimum = len(json.dumps({key: {"count": 1} for key in scopes}).encode()) + 1
+    for size in range(minimum, 450):
+        result = bounded(scopes, size)
+        assert set(result) == set(scopes)
+        assert len(json.dumps(result).encode()) + 1 <= size
+    assert all("hint" in item for item in bounded(scopes, 170).values())
+
+
+def test_punctuation_does_not_break_discovery(cli, add):
+    cli("init")
+    add()
+    cli("update", "style", "--scope", "global", "--description", "()")
+    cli("validate")
+    assert "style.md" in cli("bootstrap", "--role", "primary").stdout

@@ -5,7 +5,7 @@ description: Discover local preferences and project decisions for primary intera
 
 # Persistent memory
 
-Access memory only as the primary owner of an interactive task or an independently assigned cloud task. Skip delegated, nested, unknown or unconfigured background sessions. Report discoveries to the parent. Pass only relevant facts when delegating.
+Access memory only as the primary owner of an interactive task, an independently assigned cloud task or an explicitly configured scheduled task. Skip delegated, nested, unknown or unconfigured background sessions. Report discoveries to the parent. Pass only relevant facts when delegating.
 
 Respect the configured role and mode. Skip disabled sessions. In read-only mode skip setup, synchronisation and mutations. Cloud owners need `AGENT_MEMORY_ROLE=cloud` and a linked project. Scheduled runs need `AGENT_MEMORY_ROLE=scheduled`, an explicit mode and a linked project. Both use only project scope. Never elevate your role or change settings to gain access.
 

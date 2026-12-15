@@ -135,7 +135,7 @@ class Store:
         path = folder / "index.md"
         _, entries, _ = okf.managed(read(path))
         for line in entries.splitlines():
-            match = re.fullmatch(r"- \[[^\]]*\]\(([^)]+)\.md\) — .*", line)
+            match = re.fullmatch(r"- \[[^\]]*\]\(([^)]+)\.md\) —(?: .*)?", line)
             if not match or not okf.concept_path(folder, match[1]).is_file():
                 raise StoreError(f"invalid entry in {path}")
         return {"index": str(path), "entries": entries}

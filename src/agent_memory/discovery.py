@@ -22,23 +22,24 @@ def bounded(scopes: dict, size: int) -> dict:
     def fits(data: dict) -> bool:
         return len(json.dumps(data, ensure_ascii=False).encode()) + 1 <= size
 
-    result = {}
+    result: dict = {}
+    # Reserve both counts before upgrading either scope to a hint or index.
     for scope in ("project", "global"):
-        if scope not in scopes:
-            continue
-        info = scopes[scope]
-        count = len(info["entries"].splitlines())
-        brief = {
-            "count": count,
-            "hint": f"agent-memory list --scope {scope} --limit 10",
-        }
-        for candidate in ({"index": info["index"], **brief}, brief, {"count": count}):
-            if fits({**result, scope: candidate}):
-                result[scope] = candidate
-                break
-    for scope in list(result):
+        if scope in scopes:
+            count = {"count": len(scopes[scope]["entries"].splitlines())}
+            if fits({**result, scope: count}):
+                result[scope] = count
+    for scope, value in result.items():
+        hint = {"hint": f"agent-memory list --scope {scope} --limit 10"}
+        if fits({**result, scope: value | hint}):
+            value.update(hint)
+    for scope, value in result.items():
         if fits({**result, scope: scopes[scope]}):
             result[scope] = scopes[scope]
+        else:
+            pointer = {"index": scopes[scope]["index"]}
+            if fits({**result, scope: value | pointer}):
+                value.update(pointer)
     return result
 
 

@@ -251,3 +251,31 @@ def test_provenance_and_substantive_updates(cli, home):
     before = snapshot(home)
     cli("reindex")
     assert snapshot(home) == before
+
+
+def test_invalid_tagged_scalar_returns_json(cli, home, add):
+    cli("init")
+    add()
+    path = home / "memory/global/style.md"
+    path.write_text(
+        path.read_text().replace("type: feedback", "type: feedback\nflag: !!bool maybe")
+    )
+    result = cli("validate", "--json", status=1)
+    assert "invalid YAML" in json.loads(result.stdout)["errors"][0]
+
+
+def test_control_characters_escaped_in_human_output(cli, add):
+    cli("init")
+    add()
+    cli("update", "style", "--scope", "global", "--body", "hello\x1b[0m")
+    result = cli("get", "style", "--scope", "global")
+    assert "\x1b" not in result.stdout
+    result = cli("get", "style", "--scope", "global", "--json")
+    assert "hello\x1b[0m" in json.loads(result.stdout)["content"]
+
+
+def test_warn_shared_store_without_chmod(cli, home):
+    home.mkdir()
+    home.chmod(0o755)
+    assert "permissions" in cli("init").stderr
+    assert stat.S_IMODE(home.stat().st_mode) == 0o755
