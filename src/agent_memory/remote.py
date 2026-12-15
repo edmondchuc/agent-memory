@@ -93,6 +93,10 @@ class Remote:
     def git(self, *args: str, stdin: str = "") -> str:
         env = os.environ.copy()
         for key in (
+            "GIT_AUTHOR_NAME",
+            "GIT_AUTHOR_EMAIL",
+            "GIT_COMMITTER_NAME",
+            "GIT_COMMITTER_EMAIL",
             "GIT_DIR",
             "GIT_COMMON_DIR",
             "GIT_WORK_TREE",
@@ -103,7 +107,11 @@ class Remote:
             "GIT_QUARANTINE_PATH",
         ):
             env.pop(key, None)
-        env.update(GIT_TERMINAL_PROMPT="0", GIT_ALLOW_PROTOCOL="file:https:ssh")
+        allowed = set(env.get("GIT_ALLOW_PROTOCOL", "file:https:ssh").split(":"))
+        env.update(
+            GIT_TERMINAL_PROMPT="0",
+            GIT_ALLOW_PROTOCOL=":".join(sorted(allowed & {"file", "https", "ssh"})),
+        )
         try:
             result = subprocess.run(
                 [
@@ -171,27 +179,25 @@ class Remote:
                 changes[path] = new
 
         index(self.prefix + "index.md", self.index, self.key, okf.lines_for(notes))
-        if self.key not in self.projects or "index.md" not in self.projects:
-            keys = {
-                project_key(name)
-                for name, (mode, _) in self.projects.items()
-                if mode == "040000"
-            }
-            keys.add(self.key)
-            index(
-                "projects/index.md",
-                self.optional(self.projects, "index.md"),
-                "Projects",
-                [f"- [{key}]({key}/index.md)" for key in sorted(keys)],
-            )
-        if "index.md" not in self.root:
-            index(
-                "index.md",
-                None,
-                "Agent memory",
-                ["- [Projects](projects/index.md)"],
-                True,
-            )
+        keys = {
+            project_key(name)
+            for name, (mode, _) in self.projects.items()
+            if mode == "040000"
+        }
+        keys.add(self.key)
+        index(
+            "projects/index.md",
+            self.optional(self.projects, "index.md"),
+            "Projects",
+            [f"- [{key}]({key}/index.md)" for key in sorted(keys)],
+        )
+        index(
+            "index.md",
+            self.optional(self.root, "index.md"),
+            "Agent memory",
+            ["- [Projects](projects/index.md)"],
+            True,
+        )
         if not changes and not removed:
             return self.parent
         records = []

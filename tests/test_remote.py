@@ -52,3 +52,73 @@ def test_race_and_isolation(bare):
 def test_reject_invalid_remotes(url):
     with pytest.raises(StoreError):
         location(url)
+
+
+def test_git_policy_and_commit_identity(bare, monkeypatch):
+    import subprocess
+
+    monkeypatch.setenv("GIT_AUTHOR_NAME", "Personal Identity")
+    monkeypatch.setenv("GIT_COMMITTER_EMAIL", "private@example.test")
+    with TemporaryDirectory() as temp:
+        Remote(Path(temp), bare, "one").publish({})
+    authors = subprocess.check_output(
+        ["git", "--git-dir", bare, "log", "--format=%an %ce", "main"], text=True
+    )
+    assert authors.strip() == "agent-memory agent-memory@localhost"
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "https")
+    with TemporaryDirectory() as temp, pytest.raises(StoreError):
+        Remote(Path(temp), bare, "one")
+
+
+def test_corrupt_shared_index_is_not_ignored(bare, tmp_path):
+    with TemporaryDirectory() as temp:
+        Remote(Path(temp), bare, "one").publish({})
+    work = tmp_path / "manual"
+    git(tmp_path, "clone", bare, work)
+    (work / "projects/index.md").write_text("<!-- agent-memory:start -->\n")
+    git(
+        work,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "-am",
+        "test: break index",
+    )
+    git(work, "push", "origin", "main")
+    with TemporaryDirectory() as temp, pytest.raises(StoreError):
+        Remote(Path(temp), bare, "one").publish({})
+
+
+def test_repair_all_indexes_preserves_notes(bare, tmp_path):
+    work = tmp_path / "manual"
+    git(tmp_path, "clone", bare, work)
+    for directory in ("", "projects", "projects/one"):
+        folder = work / directory
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "index.md").write_text(
+            ("" if directory else okf.ROOT_HEADER) + "User note\n"
+        )
+    git(work, "add", ".")
+    git(
+        work,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "-m",
+        "test: add handwritten indexes",
+    )
+    git(work, "push", "origin", "main")
+    with TemporaryDirectory() as temp:
+        Remote(Path(temp), bare, "one").publish({})
+    git(work, "pull", "--ff-only")
+    for file, entry in (
+        ("index.md", "projects/index.md"),
+        ("projects/index.md", "one/index.md"),
+        ("projects/one/index.md", okf.START),
+    ):
+        text = (work / file).read_text()
+        assert "User note" in text and entry in text
