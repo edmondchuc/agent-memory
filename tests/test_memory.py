@@ -209,3 +209,44 @@ def test_override_and_custom_home(cli, tmp_path, home):
     assert info["home"] == str(custom)
     (codex / "AGENTS.override.md").write_text("")
     assert json.loads(cli("doctor", "--home", custom, "--json").stdout)["rule_detected"]
+
+
+def test_provenance_and_substantive_updates(cli, home):
+    from datetime import datetime
+
+    from agent_memory.okf import parse
+
+    cli("init")
+    cli(
+        "add",
+        "why",
+        "--scope",
+        "global",
+        "--type",
+        "feedback",
+        "--title",
+        "Why",
+        "--description",
+        "Rationale",
+        "--body",
+        "Keep this",
+        "--source",
+        "User correction",
+    )
+    path = home / "memory/global/why.md"
+    text = path.read_text()
+    first = parse(text)[0]["generated"]["at"]
+    assert first.endswith("Z") and datetime.fromisoformat(first).tzinfo
+    cmd = ("update", "why", "--scope", "global")
+    cli(*cmd, "--source", "User correction", "--body", "Keep this")
+    assert path.read_text() == text
+    cli(*cmd, "--source", "https://example.org/review", "--title", "New")
+    meta = parse(path.read_text())[0]
+    assert meta["generated"]["at"] > first
+    assert [source["resource"] for source in meta["sources"]] == [
+        "User correction",
+        "https://example.org/review",
+    ]
+    before = snapshot(home)
+    cli("reindex")
+    assert snapshot(home) == before

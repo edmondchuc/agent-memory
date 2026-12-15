@@ -61,6 +61,11 @@ def parser() -> argparse.ArgumentParser:
         if command != "list":
             child.add_argument("id", help="lowercase memory ID without .md")
         if command in ("add", "update"):
+            child.add_argument(
+                "--source",
+                action="append",
+                help="append a source URL or description (repeatable)",
+            )
             for field in ("type", "title", "description", "body"):
                 child.add_argument(
                     f"--{field}",
@@ -141,7 +146,15 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
             for key in ("type", "title", "description")
             if getattr(args, key, None) is not None
         }
-        path = store.mutate(command, args.scope, cwd, args.id, fields, body)
+        path = store.mutate(
+            command,
+            args.scope,
+            cwd,
+            args.id,
+            fields,
+            body,
+            getattr(args, "source", None) or [],
+        )
         return {"path": str(path)}
 
 

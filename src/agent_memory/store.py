@@ -93,19 +93,23 @@ class Store:
         name: str,
         fields: dict[str, str],
         body: str | None,
+        origins: list[str],
     ) -> Path:
         folder, project = self.scope(scope, cwd)
         path = okf.concept_path(folder, name)
         if action == "add":
             if path.exists():
                 raise StoreError(f"memory already exists: {name}")
-            content = okf.render(fields, body or "")
+            content = okf.revise({}, "", fields, body, origins)
+            if content is None:
+                raise StoreError("empty concept")
         elif action == "update":
-            if not fields and body is None:
+            if not fields and body is None and not origins:
                 raise StoreError("supply a field or body to update")
             meta, old_body = okf.parse(read(path))
-            meta.update(fields)
-            content = okf.render(meta, old_body if body is None else body)
+            content = okf.revise(meta, old_body, fields, body, origins)
+            if content is None:
+                return path
         elif action == "remove":
             if not path.is_file():
                 raise StoreError(f"memory does not exist: {name}")

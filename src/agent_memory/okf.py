@@ -1,6 +1,7 @@
 """Markdown concepts and generated sections of OKF v0.3 indexes."""
 
 import re
+from datetime import UTC, datetime
 from io import StringIO
 from pathlib import Path
 from typing import Any
@@ -47,6 +48,44 @@ def parse(text: str) -> tuple[dict[str, Any], str]:
     if not body.strip():
         raise StoreError("empty memory body")
     return meta, body
+
+
+def sources(meta: dict) -> list:
+    values = meta.get("sources", [])
+    return values if isinstance(values, list) else [values]
+
+
+def revise(
+    meta: dict,
+    old_body: str,
+    fields: dict[str, str],
+    body: str | None,
+    origins: list[str],
+) -> str | None:
+    """Return replacement content, or None for an idempotent update."""
+    body = old_body if body is None else body
+    changed = any(meta.get(k) != v for k, v in fields.items()) or body.rstrip(
+        "\n"
+    ) != old_body.rstrip("\n")
+    refs = sources(meta)
+    for resource in origins:
+        if not resource.strip():
+            raise StoreError("empty source")
+        if not any(isinstance(r, dict) and r.get("resource") == resource for r in refs):
+            refs.append({"resource": resource})
+            meta["sources"] = refs
+            changed = True
+    if not changed:
+        return None
+    meta.update(fields)
+    generated = meta.setdefault("generated", {})
+    if not isinstance(generated, dict):
+        raise StoreError("invalid generated metadata")
+    generated.update(
+        by="process:agent-memory",
+        at=datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+    )
+    return render(meta, body)
 
 
 def render(meta: dict[str, Any], body: str) -> str:
