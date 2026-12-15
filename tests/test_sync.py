@@ -300,3 +300,110 @@ def test_cloud_access_is_bound_to_one_project(task, tmp_path, repo):
     owner("list", "--scope", "project", **env)
     owner("sync", "--cwd", other, status=1, **env)
     assert not owner("bootstrap", "--cwd", other, **env).stdout
+
+
+def test_empty_replacement_store_cannot_delete_remote(task, remote):
+    owner = task("owner")
+    save(owner, "known", "preserve")
+    folder = Path(json.loads(owner("project", "resolve", "--json").stdout)["path"])
+    folder.rename(folder.with_name("backup"))
+    folder.mkdir()
+    for args in [("sync",), ("init",), ("reindex",), ("project", "init")]:
+        owner(*args, status=1)
+    save(owner, "extra", "blocked", status=1)
+    assert "preserve" in inspect(remote, "show", "main:projects/rdflib/known.md")
+
+
+def test_remote_rollback_never_implies_deletion(task, remote):
+    owner = task("owner")
+    first = status(owner)["revision"]
+    save(owner, "known", "preserve")
+    git(remote, "update-ref", "refs/heads/main", first)
+    owner("sync", status=1)
+    assert "preserve" in get(owner, "known")
+
+
+def local_client(tmp_path):
+    from agent_memory.store import Store
+    from agent_memory.sync import client
+
+    result = client(Store(tmp_path / "owner-home"), tmp_path / "owner")
+    assert result
+    return result
+
+
+@pytest.mark.parametrize("action", ["import", "import-local-remove", "publish"])
+def test_interrupted_confirmation_then_forget(
+    task, tmp_path, monkeypatch, remote, action
+):
+    from agent_memory.projects import Registry
+
+    peer = task("peer")
+    owner = task("owner")
+    local = local_client(tmp_path)
+    if action.startswith("import"):
+        save(peer, "new", "from peer")
+    else:
+        local.store.mutate(
+            "add",
+            "project",
+            tmp_path / "owner",
+            "new",
+            {"title": "New", "type": "project", "description": "test"},
+            "local",
+            [],
+        )
+    original = Registry.save
+
+    def interrupt(registry):
+        if (local.folder / "new.md").exists() and "new" in registry.config["projects"][
+            local.folder.name
+        ]["link"]["base"]:
+            raise OSError("interrupted after exchange")
+        original(registry)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Registry, "save", interrupt)
+        with pytest.raises(OSError, match="interrupted"):
+            local.exchange()
+    assert status(owner)["recovery_pending"]
+    assert "new.md" in inspect(remote, "ls-tree", "-r", "--name-only", "main")
+    (peer if action == "import" else owner)("remove", "new", "--scope", "project")
+    owner("sync")
+    assert not (local.folder / "new.md").exists()
+    assert "new.md" not in inspect(remote, "ls-tree", "-r", "--name-only", "main")
+
+
+def test_new_conflict_deleted_during_push_retry(task, tmp_path, monkeypatch):
+    from agent_memory.remote import Remote
+
+    peer = task("peer")
+    owner = task("owner")
+    local = local_client(tmp_path)
+    save(peer, "new", "their note")
+    for name in ("new", "independent"):
+        local.store.mutate(
+            "add",
+            "project",
+            tmp_path / "owner",
+            name,
+            {"title": name, "type": "project", "description": "test"},
+            "mine",
+            [],
+        )
+    original = Remote.git
+    raced = False
+
+    def racing_git(self, *args, **kwargs):
+        nonlocal raced
+        if args[0] == "push" and not raced:
+            raced = True
+            peer("remove", "new", "--scope", "project")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Remote, "git", racing_git)
+    local.exchange()
+    peer("sync")
+    assert raced and not (local.folder / "new.md").exists()
+    assert "independent" in get(peer, "independent")
+    assert not status(owner)["pending"]

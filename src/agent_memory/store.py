@@ -6,6 +6,7 @@ from urllib.parse import unquote, urlsplit
 
 from . import okf
 from .files import StoreError, check, directory, read, write
+from .merge import digest
 from .projects import Project, Registry
 
 SCOPES = ["- [Global](global/index.md)", "- [Projects](projects/index.md)"]
@@ -85,6 +86,7 @@ class Store:
         project = self.registry.resolve(cwd)
         if project is None:
             raise StoreError("unregistered project, run agent-memory project init")
+        self.registry.check_store(project.id)
         return self.projects / project.id, project
 
     def mutate(
@@ -125,6 +127,18 @@ class Store:
         ):
             self.provision(project)
         if content is None:
+            if project:
+                link = self.registry.config["projects"][project.id].get("link", {})
+                exchange = link.get("exchange")
+                if (
+                    exchange
+                    and name in exchange["after"]
+                    and name not in exchange["before"]
+                ):
+                    # This import reached disk. A subsequent explicit removal
+                    # must not look like an import that never happened.
+                    exchange["before"][name] = digest(read(path))
+                    self.registry.save()
             path.unlink()
         else:
             write(path, content)

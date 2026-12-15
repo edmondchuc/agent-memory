@@ -91,6 +91,7 @@ class Sync:
             "linked": self.key,
             "revision": self.state["revision"],
             "pending": pending,
+            "recovery_pending": "exchange" in self.state,
             "conflicts": sorted(self.state["conflicts"]),
         }
 
@@ -116,14 +117,53 @@ class Sync:
                     raise
         raise StoreError("sync retry limit reached")
 
+    def _recover(self, original: Snapshot, remote: Remote) -> None:
+        previous = self.state["revision"]
+        if previous and (remote.index is None or not remote.contains(previous)):
+            raise StoreError("remote history missing, refusing to replace local memory")
+        exchange = self.state.pop("exchange", None)
+        if not exchange:
+            return
+        base = self.state["base"]
+        if remote.contains(exchange["revision"]):
+            self.state.update(
+                revision=exchange["revision"], conflicts=exchange["conflicts"]
+            )
+            # A push may have succeeded even if we lost its reply. Imports,
+            # however, may have stopped between any two local replacements.
+            before, after = exchange["before"], exchange["after"]
+            for name in (base.keys() | before.keys() | after.keys()) - exchange[
+                "conflicts"
+            ].keys():
+                current = digest(original.get(name))
+                # An unexpected third value could be a concurrent edit made
+                # before import. Don't treat it as an edit of the remote copy.
+                if (
+                    current not in (before.get(name), after.get(name))
+                    and name in remote.notes
+                ):
+                    value = before.get(name)
+                else:
+                    value = (
+                        before.get(name)
+                        if current == before.get(name)
+                        else after.get(name)
+                    )
+                if value is None:
+                    base.pop(name, None)
+                else:
+                    base[name] = value
+        # A rejected push can still have observed two independent additions.
+        # Preserve that evidence if either side has since been deleted.
+        for name, value in exchange["observed"].items():
+            if name not in original or name not in remote.notes:
+                base.setdefault(name, value)
+
     def _attempt(
         self, original: Snapshot, remote: Remote, resolve: str | None, take: str | None
     ) -> dict:
+        self._recover(original, remote)
         base = self.state["base"].copy()
-        if self.state["revision"] and (
-            not remote.parent or self.key not in remote.projects
-        ):
-            raise StoreError("remote history missing, refusing to replace local memory")
         if resolve is not None:
             conflicts = self.state["conflicts"]
             if resolve not in conflicts or take not in ("local", "remote"):
@@ -145,7 +185,19 @@ class Sync:
         index = okf.index_text(self.folder, self.folder.name, okf.lines_for(plan.local))
         path = self.folder / "index.md"
         previous_index = read(path) if path.exists() else None
-        revision = remote.publish(plan.remote)
+        revision = remote.prepare(plan.remote)
+        self.state["exchange"] = {
+            "revision": revision,
+            "before": fingerprints(original),
+            "after": fingerprints(plan.remote),
+            "conflicts": plan.conflicts,
+            "observed": {
+                name: digest(remote.notes[name])
+                for name in original.keys() & remote.notes.keys() - base.keys()
+            },
+        }
+        self.store.registry.save()
+        remote.push(revision)
         if original != okf.concepts(self.folder):
             raise StoreError("local files changed during sync, retry after review")
         for name, text in plan.local.items():
@@ -167,6 +219,7 @@ class Sync:
                 synced[name] = base[name]
             else:
                 synced.pop(name, None)
+        del self.state["exchange"]
         self.state.update(base=synced, conflicts=plan.conflicts, revision=revision)
         self.store.registry.save()
         result = self.status()

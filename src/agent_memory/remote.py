@@ -165,7 +165,27 @@ class Remote:
     def optional(self, tree: dict, name: str) -> str | None:
         return self.blob(tree, name) if name in tree else None
 
-    def publish(self, notes: Snapshot) -> str:
+    def contains(self, revision: str) -> bool:
+        """Verify ancestry against the fetched tip, including after a lost push reply."""
+        if not self.parent:
+            return False
+        if self.parent == revision:
+            return True
+        header = self.git("cat-file", "commit", self.parent).partition("\n\n")[0]
+        if f"parent {revision}" in header.splitlines():
+            return True
+        if (self.path / "shallow").exists():
+            self.git(
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                "--unshallow",
+                self.url,
+                "refs/heads/main",
+            )
+        return revision in self.git("rev-list", self.parent).splitlines()
+
+    def prepare(self, notes: Snapshot) -> str:
         changes = {
             self.prefix + name + ".md": text
             for name, text in notes.items()
@@ -212,5 +232,13 @@ class Remote:
         commit = self.git(
             "commit-tree", tree, *parents, stdin=f"chore(memory): sync {self.key}\n"
         ).strip()
-        self.git("push", "--quiet", self.url, commit + ":refs/heads/main")
+        return commit
+
+    def push(self, commit: str) -> None:
+        if commit != self.parent:
+            self.git("push", "--quiet", self.url, commit + ":refs/heads/main")
+
+    def publish(self, notes: Snapshot) -> str:
+        commit = self.prepare(notes)
+        self.push(commit)
         return commit

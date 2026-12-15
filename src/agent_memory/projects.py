@@ -8,6 +8,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import okf
 from .files import StoreError, check, read, write
 
 
@@ -94,21 +95,12 @@ class Registry:
             self.projects[key] = project
 
     def _validate_link(self, key: str, link: dict) -> None:
-        # Corrupt state or a missing directory must not become a mass deletion.
-        if (
-            not isinstance(link, dict)
-            or not isinstance(link.get("name"), str)
-            or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,119}", link["name"])
-            or "revision" not in link
-            or (
-                link["revision"] is not None
-                and not re.fullmatch(r"[a-f0-9]{40,64}", str(link["revision"]))
+        def revision(value: object) -> bool:
+            return isinstance(value, str) and bool(
+                re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", value)
             )
-            or not isinstance(self.config.get("remote"), str)
-        ):
-            raise StoreError(f"invalid project link: {key}")
-        for field in ("base", "conflicts"):
-            hashes = link.get(field)
+
+        def validate_hashes(hashes: object) -> None:
             if not isinstance(hashes, dict) or any(
                 not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,119}", name)
                 or not isinstance(value, str)
@@ -117,14 +109,35 @@ class Registry:
             ):
                 raise StoreError(f"invalid sync state: {key}")
 
+        if (
+            not isinstance(link, dict)
+            or not isinstance(link.get("name"), str)
+            or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,119}", link["name"])
+            or "revision" not in link
+            or (link["revision"] is not None and not revision(link["revision"]))
+            or not isinstance(self.config.get("remote"), str)
+        ):
+            raise StoreError(f"invalid project link: {key}")
+        for field in ("base", "conflicts"):
+            validate_hashes(link.get(field))
+        if "exchange" in link:
+            exchange = link["exchange"]
+            if not isinstance(exchange, dict) or not revision(exchange.get("revision")):
+                raise StoreError(f"invalid pending exchange: {key}")
+            for field in ("before", "after", "conflicts", "observed"):
+                validate_hashes(exchange.get(field))
+
     def check_store(self, key: str) -> None:
         if "link" in self.config["projects"].get(key, {}):
             folder = self.projects_dir / key
-            check(folder)
-            if not folder.is_dir():
+            index = folder / "index.md"
+            check(index)
+            if not index.is_file():
                 raise StoreError(
                     "missing linked project store, restore it before syncing"
                 )
+
+            okf.managed(read(index))
 
     def save(self) -> None:
         write(self.path, json.dumps(self.config, indent=2, sort_keys=True) + "\n")
