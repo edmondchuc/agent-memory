@@ -1,8 +1,10 @@
 # agent-memory — Technical specification
 
-**Status:** Draft v0.9 · 14 December 2026
+**Status:** Draft v0.10 · 16 December 2026
 
 A portable, local-first persistent memory system for coding agents, inspired by Claude Code auto memory. This is a living specification; proposals are not final decisions.
+
+Sections 1–11 describe the local MVP. Section 12 records the agreed design for the next phase. Cloud access and Git synchronisation are planned capabilities.
 
 ## 1. Goals and scope
 
@@ -189,7 +191,53 @@ Local-first by default; no automatic upload or telemetry. Restrict memory direct
 
 - Removing the global rule and skill leaves stored memories and unrelated Codex settings intact. Each future integration must pass equivalent tests before being advertised as supported.
 
-## 12. Decisions and open questions
+## 12. Next phase — project memory across agents
+
+Start with personal use. A local checkout and independently assigned Codex Cloud tasks working on the same project should exchange durable knowledge in both directions. An unrelated project should never receive that knowledge. Keep the local MVP usable offline without a remote.
+
+### 12.1. Improve local memory before adding sync
+
+- **Selection.** Before saving, check existing memories, repository instructions, code and Git history. Keep information a future agent would otherwise lose. For example, save the reason a downstream consumer depends on a compatibility workaround. Skip a description of the workaround if the code already explains it.
+- **Ownership.** Keep explicit working agreements in `AGENTS.md`, repeatable procedures in skills and operational controls in configuration. A learned preference remains advisory. Suggest an instruction change when a correction should become a permanent rule.
+- **Freshness and provenance.** Have the CLI maintain a UTC modification time on creation and substantive updates. Preserve the origin of a correction or decision when known, such as a PR review link. Prefer OKF-native fields and document any extensions. Reindexing and syncing leave those timestamps unchanged. A recent edit alone cannot establish accuracy or resolve conflicting claims.
+- **Discovery.** Apply a configurable budget to the whole initial discovery step. When a scope exceeds the budget, return a count and a way to filter or page through entries. The skill should avoid immediately fetching the entire listing. Continue to load bodies on demand.
+- **Inspection and maintenance.** Show the selected scope, access mode, index size and available provenance. Warn about oversized indexes. Let the skill identify duplicate, conflicting or stale entries and suggest consolidation. An audit alone must leave memories untouched.
+
+### 12.2. Determine access by task ownership
+
+The primary agent owns the task assigned by the user. A cloud task can keep that role while running unattended. Apply the following policy to the skill and startup guidance together when cloud support is introduced.
+
+| Agent | Default access |
+|---|---|
+| Primary local interactive agent | Read and write local global and current-project memory |
+| Primary agent assigned an independent cloud task or PR | Read and write only the explicitly linked project |
+| Delegated subagent or agent-launched nested session | None. Return useful findings to the parent. |
+| Scheduled automation | None unless explicitly configured for a scope and mode |
+| Unknown role or unrecognised background session | None |
+
+Support disabled, read-only and read-write modes. Configuration may restrict eligible agents further. Disabled mode skips discovery and persistence. Read-only mode permits retrieval and prevents edits and publication. Test role and mode independently. Consider separate subagent memories only after evaluating the parent-owned workflow.
+
+### 12.3. Optional project-only Git synchronisation
+
+Explicitly link each participating checkout or cloud task to a portable project identifier. Preserve the local identities in section 6. Matching source repository URLs alone never opt a clone into sharing.
+
+Only project concepts participate. Global memories stay local, even when a project is linked. Exclude machine-specific preferences, local paths, checkout IDs, configuration and sync state from publication. Rebuild managed index entries from the reconciled concepts and preserve user-authored notes.
+
+Refresh before discovery and before publishing a change. Keep network activity separate from the read-only `bootstrap` command. In read-write mode, attempt to publish each accepted change immediately without a review queue. Distinguish a local save from a confirmed push and surface pending changes before a cloud task ends.
+
+When two agents write concurrently, retry independent changes against the new remote revision. Collapse identical writes. Preserve conflicting edits for explicit reconciliation without silently overwriting either version. A stale update must never recreate a deleted memory. Removing a synchronised concept deletes it from active memory, while earlier commits can retain its contents.
+
+**Proposed first trial.** Use one private Git repository containing one project's memories, for example RDFLib. This keeps setup small and leaves the multi-project layout open. Before adding another project, decide whether to share the repository or use separate repositories. A directory filter limits discovery but cannot restrict a repository reader to one directory. Revisit access boundaries before inviting collaborators.
+
+### 12.4. Acceptance checks for the next phase
+
+1. Verify that an oversized scope stays within the discovery budget, relevant concepts remain reachable and inspection makes no changes.
+2. Confirm disabled sessions skip memory, read-only sessions cannot publish or mutate, and delegated agents leave persistence to the task owner.
+3. Start two independent RDFLib PR tasks at the same revision. Have them publish different memories concurrently. Verify both from a linked local checkout, then verify a local correction from a fresh cloud task.
+4. Repeat with competing edits, a deletion racing an update and a failed push. Verify that conflicts and unsent changes are visible and deleted knowledge stays out of active memory.
+5. Inspect the remote contents and bootstrap an unrelated project and an unlinked clone. Confirm that personal global memories stay local and project memories remain isolated.
+
+## 13. Decisions and open questions
 
 | Decision | Status |
 |---|---|
@@ -201,7 +249,8 @@ Local-first by default; no automatic upload or telemetry. Restrict memory direct
 | Codex integration | Decided. Global `AGENTS.md` rule and one user-installed skill with six primitives. Plugins and hooks are deferred. |
 | Memory management | Primary agents may record clear, durable knowledge proactively. Ask about uncertain candidates. Honour explicit requests to forget by deleting permanently. |
 | Claude native auto memory | Post-MVP: proposed replacement and migration; independent coexistence and native sync remain options. |
-| Session eligibility | Decided. Primary interactive sessions only. Skip memory access when uncertain. Enforcement is best effort in the MVP. |
+| Session eligibility | The local MVP uses primary interactive sessions. Section 12 extends eligibility to independent task owners. Unknown roles always skip memory. |
+| Synchronisation | Opt-in, bidirectional Git sync for linked projects only. Global sync is deferred. Multi-project repository layout and cloud authentication remain open. |
 | Antigravity | Post-MVP: hooks documented; role detection and lifecycle isolation unverified. |
 | Distribution | Local installation only on Linux and macOS. Defer licence selection and public package naming until publication. |
 
