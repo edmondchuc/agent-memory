@@ -181,7 +181,7 @@ def test_failed_replace_does_not_truncate(tmp_path, monkeypatch):
 
     monkeypatch.setattr(files.os, "replace", fail)
     with pytest.raises(OSError, match="interrupted"):
-        files.write(path, "updated")
+        files.write(path, "updated", expected="original")
     assert snapshot(tmp_path) == {path: b"original"}
 
 
@@ -280,3 +280,15 @@ def test_warn_shared_store_without_chmod(cli, home):
     home.chmod(0o755)
     assert "permissions" in cli("init").stderr
     assert stat.S_IMODE(home.stat().st_mode) == 0o755
+
+
+def test_changed_index_is_not_overwritten(cli, home):
+    from agent_memory import okf
+    from agent_memory.files import StoreError
+
+    cli("init")
+    update = okf.index_update(home / "memory/global", "global", ["New entry"])
+    update.path.write_text("Handwritten note")
+    with pytest.raises(StoreError, match="file changed"):
+        update.save()
+    assert update.path.read_text() == "Handwritten note"

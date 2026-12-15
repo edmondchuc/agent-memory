@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from . import okf
-from .files import StoreError, locked, read, write
+from .files import StoreError, locked, read, remove, write
 from .merge import Merge, Snapshot, digest, fingerprints, reconcile
 from .projects import Project, Registry, identity
 from .remote import Rejected, Remote, location, project_key
@@ -265,18 +265,19 @@ class Sync:
     def _apply(
         self, original: Snapshot, plan: Merge, base: dict, revision: str
     ) -> dict:
-        path = self.folder / "index.md"
-        previous_index = read(path)
-        index = okf.build_index(
-            previous_index, self.folder.name, okf.lines_for(plan.local)
+        index = okf.index_update(
+            self.folder, self.folder.name, okf.lines_for(plan.local)
         )
         for name, text in plan.local.items():
             if original.get(name) != text:
-                write(okf.concept_path(self.folder, name), text)
+                write(
+                    okf.concept_path(self.folder, name),
+                    text,
+                    expected=original.get(name),
+                )
         for name in original.keys() - plan.local.keys():
-            okf.concept_path(self.folder, name).unlink()
-        if previous_index != index:
-            write(path, index)
+            remove(okf.concept_path(self.folder, name), original[name])
+        index.save()
 
         # Unresolved edits must retain their common ancestor across retries.
         synced = fingerprints(plan.remote)

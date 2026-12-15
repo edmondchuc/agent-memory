@@ -31,13 +31,27 @@ def read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
-def write(path: Path, text: str) -> None:
+def verify(path: Path, expected: str | None) -> None:
+    check(path)
+    if (read(path) if path.exists() else None) != expected:
+        raise StoreError(
+            f"file changed during operation, review before retrying: {path}"
+        )
+
+
+def remove(path: Path, expected: str) -> None:
+    verify(path, expected)
+    path.unlink()
+
+
+def write(path: Path, text: str, *, expected: str | None) -> None:
     check(path)
     with NamedTemporaryFile(dir=path.parent, delete=False) as temp:
         try:
             temp.write(text.encode("utf-8"))
             temp.flush()
             os.fsync(temp.fileno())
+            verify(path, expected)
             os.replace(temp.name, path)
         finally:
             Path(temp.name).unlink(missing_ok=True)

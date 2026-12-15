@@ -550,3 +550,32 @@ def test_slow_git_does_not_block_unrelated_writers(task, tmp_path, monkeypatch):
             resume.set()
         assert not future.result()["pending"]
     assert json.loads(owner("project", "resolve", other, "--json").stdout)["registered"]
+
+
+@pytest.mark.parametrize("operation", ["write", "remove"])
+def test_manual_edit_during_apply_survives(task, tmp_path, monkeypatch, operation):
+    from agent_memory import sync
+    from agent_memory.files import StoreError
+
+    owner = task("owner")
+    save(owner, "same", "original")
+    local = local_client(tmp_path)
+    peer = task("peer")
+    if operation == "write":
+        change(peer, "peer change")
+    else:
+        peer("remove", "same", "--scope", "project")
+    operation_fn = getattr(sync, operation)
+
+    def race(path, *args, **kwargs):
+        path.write_text(path.read_text().replace("original", "manual edit"))
+        operation_fn(path, *args, **kwargs)
+
+    monkeypatch.setattr(sync, operation, race)
+    with pytest.raises(StoreError, match="file changed"):
+        local.exchange()
+    assert "manual edit" in get(owner, "same")
+    if operation == "write":
+        owner("sync", status=1)
+        assert "manual edit" in get(owner, "same")
+        assert "peer change" in get(peer, "same")

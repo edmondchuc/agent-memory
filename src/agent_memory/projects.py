@@ -74,8 +74,9 @@ class Registry:
         self.projects_dir = home / "memory" / "projects"
         check(self.path)
         self.config: dict = {"projects": {}}
-        if self.path.exists():
-            self.config = json.loads(read(self.path))
+        self._previous = read(self.path) if self.path.exists() else None
+        if self._previous is not None:
+            self.config = json.loads(self._previous)
         if not isinstance(self.config, dict) or not isinstance(
             self.config.get("projects"), dict
         ):
@@ -165,7 +166,9 @@ class Registry:
                 )
 
     def save(self) -> None:
-        write(self.path, json.dumps(self.config, indent=2, sort_keys=True) + "\n")
+        text = json.dumps(self.config, indent=2, sort_keys=True) + "\n"
+        write(self.path, text, expected=self._previous)
+        self._previous = text
 
     def resolve(self, path: Path, *, register: bool = False) -> Project | None:
         cwd = path.expanduser().resolve(strict=True)

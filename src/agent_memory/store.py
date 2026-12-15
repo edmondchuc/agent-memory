@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from . import okf
-from .files import StoreError, check, directory, read, write
+from .files import StoreError, check, directory, read, remove, write
 from .merge import digest
 from .projects import Project, Registry
 
@@ -29,12 +29,14 @@ class Store:
             ids.add(extra.id)
         return [f"- [{key}]({key}/index.md)" for key in sorted(ids)]
 
-    def indexes(self) -> dict[Path, str]:
+    def indexes(self) -> dict[Path, okf.IndexUpdate]:
         for key in self.registry.projects:
             self.registry.check_store(key)
         result = {
-            self.bundle: okf.index_text(self.bundle, "Agent memory", SCOPES, root=True),
-            self.projects: okf.index_text(
+            self.bundle: okf.index_update(
+                self.bundle, "Agent memory", SCOPES, root=True
+            ),
+            self.projects: okf.index_update(
                 self.projects, "Projects", self.project_lines()
             ),
         }
@@ -42,7 +44,7 @@ class Store:
             self.global_dir,
             *(self.projects / key for key in self.registry.projects),
         ]:
-            result[folder] = okf.index_text(folder, folder.name, okf.listing(folder))
+            result[folder] = okf.index_update(folder, folder.name, okf.listing(folder))
         return result
 
     def initialise(self, *, reindex: bool = False) -> None:
@@ -60,23 +62,23 @@ class Store:
         plans = self.indexes()
         if not self.registry.path.exists():
             self.registry.save()
-        for folder, text in plans.items():
+        for folder, update in plans.items():
             directory(folder)
-            path = folder / "index.md"
-            if not path.exists() or (reindex and read(path) != text):
-                write(path, text)
+            if reindex or update.previous is None:
+                update.save()
 
     def provision(self, project: Project, *, confirm: bool = False) -> Path:
         self.require_init()
         self.registry.check_store(project.id, confirm=confirm)
         folder = self.projects / project.id
-        index = okf.index_text(folder, project.id, okf.listing(folder))
-        parent = okf.index_text(self.projects, "Projects", self.project_lines(project))
+        index = okf.index_update(folder, project.id, okf.listing(folder))
+        parent = okf.index_update(
+            self.projects, "Projects", self.project_lines(project)
+        )
         self.registry.remember(project)
         directory(folder)
-        if not (folder / "index.md").exists() or read(folder / "index.md") != index:
-            write(folder / "index.md", index)
-        write(self.projects / "index.md", parent)
+        index.save()
+        parent.save()
         return folder
 
     def scope(self, scope: str, cwd: Path) -> tuple[Path, Project | None]:
@@ -101,6 +103,7 @@ class Store:
     ) -> Path:
         folder, project = self.scope(scope, cwd)
         path = okf.concept_path(folder, name)
+        previous = None
         if action == "add":
             if path.exists():
                 raise StoreError(f"memory already exists: {name}")
@@ -110,23 +113,26 @@ class Store:
         elif action == "update":
             if not fields and body is None and not origins:
                 raise StoreError("supply a field or body to update")
-            meta, old_body = okf.parse(read(path))
+            previous = read(path)
+            meta, old_body = okf.parse(previous)
             content = okf.revise(meta, old_body, fields, body, origins)
             if content is None:
                 return path
         elif action == "remove":
             if not path.is_file():
                 raise StoreError(f"memory does not exist: {name}")
+            previous = read(path)
             content = None
         else:
             raise StoreError(f"unknown mutation: {action}")
         lines = okf.listing(folder, change=(name, content))
-        index = okf.index_text(folder, folder.name, lines)
         if project and (
             project.id not in self.registry.projects or not folder.exists()
         ):
             self.provision(project)
+        index = okf.index_update(folder, folder.name, lines)
         if content is None:
+            assert previous is not None
             if project:
                 link = self.registry.config["projects"][project.id].get("link", {})
                 exchange = link.get("exchange")
@@ -137,12 +143,12 @@ class Store:
                 ):
                     # This import reached disk. A subsequent explicit removal
                     # must not look like an import that never happened.
-                    exchange["before"][name] = digest(read(path))
+                    exchange["before"][name] = digest(previous)
                     self.registry.save()
-            path.unlink()
+            remove(path, previous)
         else:
-            write(path, content)
-        write(folder / "index.md", index)
+            write(path, content, expected=previous)
+        index.save()
         return path
 
     def preview(self, folder: Path) -> dict[str, str]:
@@ -180,9 +186,9 @@ class Store:
             expected = self.indexes()
         except (OSError, ValueError) as exc:
             return [str(exc)]
-        for folder, text in expected.items():
+        for folder, update in expected.items():
             path = folder / "index.md"
-            if not path.is_file() or read(path) != text:
+            if update.previous != update.text:
                 errors.append(f"missing or stale index: {path}")
         for folder in (self.bundle, self.projects):
             if folder.is_dir():

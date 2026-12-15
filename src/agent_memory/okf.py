@@ -1,6 +1,7 @@
 """Markdown concepts and generated sections of OKF v0.3 indexes."""
 
 import re
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from io import StringIO
 from pathlib import Path
@@ -9,7 +10,7 @@ from typing import Any
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
-from .files import StoreError, check, read
+from .files import StoreError, check, read, write
 
 START = "<!-- agent-memory:start -->"
 END = "<!-- agent-memory:end -->"
@@ -175,12 +176,24 @@ def managed(text: str) -> tuple[str, str, str]:
     return before, block.strip(), after
 
 
-def index_text(
+@dataclass(frozen=True)
+class IndexUpdate:
+    path: Path
+    previous: str | None
+    text: str
+
+    def save(self) -> None:
+        if self.previous != self.text:
+            write(self.path, self.text, expected=self.previous)
+
+
+def index_update(
     folder: Path, heading: str, lines: list[str], *, root: bool = False
-) -> str:
+) -> IndexUpdate:
     path = folder / "index.md"
     check(path)
-    return build_index(read(path) if path.exists() else None, heading, lines, root=root)
+    previous = read(path) if path.exists() else None
+    return IndexUpdate(path, previous, build_index(previous, heading, lines, root=root))
 
 
 def build_index(
