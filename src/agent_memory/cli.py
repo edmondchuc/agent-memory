@@ -6,7 +6,7 @@ import os
 import shutil
 import sys
 import unicodedata
-from contextlib import nullcontext
+from contextlib import ExitStack
 from pathlib import Path
 
 from . import discovery, okf, sync
@@ -205,7 +205,9 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
         body = sys.stdin.read()
     if command in WRITES and not home.exists():
         raise StoreError("missing memory store, run agent-memory init")
-    with locked(home) if command in WRITES else nullcontext():
+    with ExitStack() as local:
+        if command in WRITES:
+            local.enter_context(locked(home))
         store = Store(home)
         if command in ("init", "reindex"):
             store.initialise(reindex=command == "reindex")
@@ -232,6 +234,7 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
                 if command == "sync status" or (command == "sync" and args.if_linked):
                     return {"linked": False}
                 raise StoreError("project is not linked")
+            local.close()
             if command == "sync status":
                 return client.status()
             if command == "sync show":
@@ -283,6 +286,7 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
             try:
                 client = sync.client(store, cwd)
                 if client:
+                    local.close()
                     result.update(client.exchange())
                     if (
                         args.id in result.get("deletions_won", [])

@@ -512,3 +512,41 @@ def test_task_scope_survives_changed_cwd(task, tmp_path, monkeypatch):
     current.symlink_to(other)
     with pytest.raises(StoreError, match="project changed"):
         store.scope("project", current)
+
+
+def test_slow_git_does_not_block_unrelated_writers(task, tmp_path, monkeypatch):
+    from threading import Event
+
+    from agent_memory import cli
+    from agent_memory.remote import Remote
+
+    owner = task("owner")
+    other = tmp_path / "other"
+    other.mkdir()
+    paused = Event()
+    resume = Event()
+    original = Remote.git
+
+    def slow_git(self, *args, **kwargs):
+        if args[0] == "ls-remote":
+            paused.set()
+            assert resume.wait(8)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Remote, "git", slow_git)
+    with ThreadPoolExecutor() as pool:
+        future = pool.submit(
+            cli.run,
+            cli.parser().parse_args(["sync"]),
+            tmp_path / "owner-home",
+            tmp_path / "owner",
+            "sync",
+        )
+        try:
+            assert paused.wait(5)
+            owner("project", "init", other)
+            assert not future.done()
+        finally:
+            resume.set()
+        assert not future.result()["pending"]
+    assert json.loads(owner("project", "resolve", other, "--json").stdout)["registered"]

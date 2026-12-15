@@ -1,12 +1,13 @@
 """Project-only sync. The registry stores hashes and remote settings, never bodies."""
 
+from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from . import okf
-from .files import StoreError, read, write
-from .merge import Snapshot, digest, fingerprints, reconcile
-from .projects import Project, identity
+from .files import StoreError, locked, read, write
+from .merge import Merge, Snapshot, digest, fingerprints, reconcile
+from .projects import Project, Registry, identity
 from .remote import Rejected, Remote, location, project_key
 from .store import Store
 
@@ -79,6 +80,7 @@ def review_token(local: str | None, remote: str) -> str | None:
 class Sync:
     def __init__(self, store: Store, project: Project, state: dict):
         self.store = store
+        self.home = store.registry.path.parent
         self.folder = store.projects / project.id
         self.state = state
         url = store.registry.config.get("remote")
@@ -122,17 +124,48 @@ class Sync:
         reviewed: str | None = None,
     ) -> dict:
         """Replay against the new tip on contention, never force-push."""
-        original = okf.concepts(self.folder)
-        okf.lines_for(original)
-        for attempt in range(3):
-            try:
-                with TemporaryDirectory() as temp:
-                    remote = Remote(Path(temp), self.url, self.key)
-                    return self._attempt(original, remote, resolve, take, reviewed)
-            except Rejected:
-                if attempt == 2:
-                    raise
+        # Never wait for the project lock while holding the shared home
+        # lock. Unrelated writers can proceed during every Git operation.
+        with locked(self.folder):
+            for attempt in range(3):
+                with locked(self.home):
+                    _, state = self._load()
+                    self.state = deepcopy(state)
+                    original = okf.concepts(self.folder)
+                    okf.lines_for(original)
+                try:
+                    with TemporaryDirectory() as temp:
+                        remote = Remote(Path(temp), self.url, self.key)
+                        return self._attempt(original, remote, resolve, take, reviewed)
+                except Rejected:
+                    if attempt == 2:
+                        raise
         raise StoreError("sync retry limit reached")
+
+    def _load(self) -> tuple[Registry, dict]:
+        registry = Registry(self.home)
+        key = self.folder.name
+        registry.check_store(key)
+        state = registry.config["projects"].get(key, {}).get("link")
+        if (
+            not state
+            or state["name"] != self.key
+            or registry.config.get("remote") != self.url
+        ):
+            raise StoreError("project link changed during sync")
+        return registry, state
+
+    def _save(self) -> None:
+        # Patch just this link into the latest registry under the home lock.
+        registry, _ = self._load()
+        registry.config["projects"][self.folder.name]["link"] = self.state
+        registry.save()
+        self.store.registry = registry
+
+    def _unchanged(self, original: Snapshot) -> None:
+        self.store.registry.check_store(self.folder.name)
+        if original != okf.concepts(self.folder):
+            raise StoreError("local files changed during sync, retry after review")
 
     def _recover(self, original: Snapshot, remote: Remote) -> None:
         exchange = self.state.pop("exchange", None)
@@ -208,9 +241,7 @@ class Sync:
             if name not in base and (name not in original or name not in remote.notes):
                 base[name] = remote_hash
         plan = reconcile(base, original, remote.notes)
-        index = okf.index_text(self.folder, self.folder.name, okf.lines_for(plan.local))
-        path = self.folder / "index.md"
-        previous_index = read(path) if path.exists() else None
+        okf.lines_for(plan.local)
         revision = remote.prepare(plan.remote)
         self.state["exchange"] = {
             "revision": revision,
@@ -223,20 +254,28 @@ class Sync:
                 for name in original.keys() & remote.notes.keys() - base.keys()
             },
         }
-        self.store.registry.save()
+        with locked(self.home):
+            self._unchanged(original)
+            self._save()
         remote.push(revision)
-        if original != okf.concepts(self.folder):
-            raise StoreError("local files changed during sync, retry after review")
+        with locked(self.home):
+            self._unchanged(original)
+            return self._apply(original, plan, base, revision)
+
+    def _apply(
+        self, original: Snapshot, plan: Merge, base: dict, revision: str
+    ) -> dict:
+        path = self.folder / "index.md"
+        previous_index = read(path)
+        index = okf.build_index(
+            previous_index, self.folder.name, okf.lines_for(plan.local)
+        )
         for name, text in plan.local.items():
             if original.get(name) != text:
                 write(okf.concept_path(self.folder, name), text)
         for name in original.keys() - plan.local.keys():
             okf.concept_path(self.folder, name).unlink()
-        if previous_index != (read(path) if path.exists() else None):
-            index = okf.index_text(
-                self.folder, self.folder.name, okf.lines_for(plan.local)
-            )
-        if not path.exists() or read(path) != index:
+        if previous_index != index:
             write(path, index)
 
         # Unresolved edits must retain their common ancestor across retries.
@@ -248,7 +287,7 @@ class Sync:
                 synced.pop(name, None)
         del self.state["exchange"]
         self.state.update(base=synced, conflicts=plan.conflicts, revision=revision)
-        self.store.registry.save()
+        self._save()
         result = self.status()
         result["deletions_won"] = plan.deletions
         if plan.conflicts:
