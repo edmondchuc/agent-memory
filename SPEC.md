@@ -1,6 +1,6 @@
 # agent-memory — Technical specification
 
-**Status:** Draft v0.10 · 16 December 2026
+**Status:** Draft v0.11 · 16 December 2026
 
 A portable, local-first persistent memory system for coding agents, inspired by Claude Code auto memory. This is a living specification; proposals are not final decisions.
 
@@ -219,7 +219,24 @@ Support disabled, read-only and read-write modes. Configuration may restrict eli
 
 ### 12.3. Optional project-only Git synchronisation
 
+Use one private Git repository for all projects that opt into synchronisation. Each project has its own directory and index under `projects/<project-id>/`. For example, the remote OKF bundle could contain both RDFLib and Prez.
+
+```text
+agent-memories/
+  index.md
+  projects/
+    index.md
+    rdflib/
+      index.md
+      feedback-testing.md
+    prez/
+      index.md
+      project-architecture.md
+```
+
 Explicitly link each participating checkout or cloud task to a portable project identifier. Preserve the local identities in section 6. Matching source repository URLs alone never opt a clone into sharing.
+
+The CLI imports and publishes concepts only for the linked project. Bootstrap never exposes the remote root or all-project index. Repository credentials can grant access to every project, so this layout assumes personal use. Revisit separate repositories if collaborators need different access rights.
 
 Only project concepts participate. Global memories stay local, even when a project is linked. Exclude machine-specific preferences, local paths, checkout IDs, configuration and sync state from publication. Rebuild managed index entries from the reconciled concepts and preserve user-authored notes.
 
@@ -227,15 +244,13 @@ Refresh before discovery and before publishing a change. Keep network activity s
 
 When two agents write concurrently, retry independent changes against the new remote revision. Collapse identical writes. Preserve conflicting edits for explicit reconciliation without silently overwriting either version. A stale update must never recreate a deleted memory. Removing a synchronised concept deletes it from active memory, while earlier commits can retain its contents.
 
-**Proposed first trial.** Use one private Git repository containing one project's memories, for example RDFLib. This keeps setup small and leaves the multi-project layout open. Before adding another project, decide whether to share the repository or use separate repositories. A directory filter limits discovery but cannot restrict a repository reader to one directory. Revisit access boundaries before inviting collaborators.
-
 ### 12.4. Acceptance checks for the next phase
 
 1. Verify that an oversized scope stays within the discovery budget, relevant concepts remain reachable and inspection makes no changes.
 2. Confirm disabled sessions skip memory, read-only sessions cannot publish or mutate, and delegated agents leave persistence to the task owner.
 3. Start two independent RDFLib PR tasks at the same revision. Have them publish different memories concurrently. Verify both from a linked local checkout, then verify a local correction from a fresh cloud task.
 4. Repeat with competing edits, a deletion racing an update and a failed push. Verify that conflicts and unsent changes are visible and deleted knowledge stays out of active memory.
-5. Inspect the remote contents and bootstrap an unrelated project and an unlinked clone. Confirm that personal global memories stay local and project memories remain isolated.
+5. Give RDFLib and Prez different memories with the same ID in the shared repository. Sync an RDFLib edit and verify that Prez files are unchanged. Bootstrap each project and confirm that only its own project entry appears. Verify that an unlinked clone receives neither entry and that global memories stay off the remote.
 
 ## 13. Decisions and open questions
 
@@ -250,7 +265,7 @@ When two agents write concurrently, retry independent changes against the new re
 | Memory management | Primary agents may record clear, durable knowledge proactively. Ask about uncertain candidates. Honour explicit requests to forget by deleting permanently. |
 | Claude native auto memory | Post-MVP: proposed replacement and migration; independent coexistence and native sync remain options. |
 | Session eligibility | The local MVP uses primary interactive sessions. Section 12 extends eligibility to independent task owners. Unknown roles always skip memory. |
-| Synchronisation | Opt-in, bidirectional Git sync for linked projects only. Global sync is deferred. Multi-project repository layout and cloud authentication remain open. |
+| Synchronisation | One private Git repository with a directory per project. Bidirectional sync is opt-in per project. Global memories stay local. Cloud authentication remains open. |
 | Antigravity | Post-MVP: hooks documented; role detection and lifecycle isolation unverified. |
 | Distribution | Local installation only on Linux and macOS. Defer licence selection and public package naming until publication. |
 
