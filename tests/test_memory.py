@@ -135,7 +135,8 @@ def test_roles_and_bounded_output(cli, home, add):
     cli("update", "--scope", "global", "style", "--description", "x" * 4096)
     before = snapshot(home)
     result = json.loads(cli("--json", "bootstrap", "--role", "primary").stdout)
-    assert result == {"global": {"index": str(home / "memory/global/index.md")}}
+    assert result["global"]["index"] == str(home / "memory/global/index.md")
+    assert result["global"]["count"] == 1 and "entries" not in result["global"]
     assert snapshot(home) == before
 
 

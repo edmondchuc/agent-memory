@@ -103,7 +103,7 @@ def plain(text: str) -> str:
     return re.sub(r"[\\\[\]()<>]", "", " ".join(text.split()))
 
 
-def listing(folder: Path, *, change: tuple[str, str | None] | None = None) -> list[str]:
+def concepts(folder: Path) -> dict[str, str]:
     check(folder)
     entries = {}
     for path in folder.iterdir() if folder.exists() else ():
@@ -114,18 +114,43 @@ def listing(folder: Path, *, change: tuple[str, str | None] | None = None) -> li
             continue
         concept_path(folder, path.stem)
         entries[path.stem] = read(path)
+    return entries
+
+
+def listing(
+    folder: Path,
+    *,
+    change: tuple[str, str | None] | None = None,
+    kind: str | None = None,
+    query: str | None = None,
+) -> list[str]:
+    entries = concepts(folder)
     if change:
         name, content = change
         if content is None:
             entries.pop(name)
         else:
             entries[name] = content
+    return lines_for(entries, kind, query)
+
+
+def lines_for(
+    entries: dict[str, str], kind: str | None = None, query: str | None = None
+) -> list[str]:
     lines = []
     for name, text in sorted(entries.items()):
         try:
             meta, _ = parse(text)
         except StoreError as exc:
             raise StoreError(f"{name}.md: {exc}") from exc
+        if kind and kind != meta["type"]:
+            continue
+        if (
+            query
+            and query.casefold()
+            not in f"{name} {meta['title']} {meta['description']}".casefold()
+        ):
+            continue
         lines.append(
             f"- [{plain(meta['title'])}]({name}.md) — {plain(meta['description'])}"
         )

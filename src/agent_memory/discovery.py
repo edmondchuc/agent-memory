@@ -1,0 +1,89 @@
+"""Bounded startup context and explicit, read-only inspection."""
+
+import json
+from collections import defaultdict
+from datetime import UTC, datetime
+from pathlib import Path
+
+from . import okf
+from .files import StoreError, read
+
+
+def budget(value: str) -> int:
+    size = int(value)
+    if size < 4:
+        raise StoreError("discovery budget must be at least 4 bytes")
+    return size
+
+
+def bounded(scopes: dict, size: int) -> dict:
+    """Keep pointers for both scopes first, then prefer complete project listings."""
+
+    def fits(data: dict) -> bool:
+        return len(json.dumps(data, ensure_ascii=False).encode()) + 1 <= size
+
+    result = {}
+    for scope in ("project", "global"):
+        if scope not in scopes:
+            continue
+        info = scopes[scope]
+        count = len(info["entries"].splitlines())
+        brief = {
+            "count": count,
+            "hint": f"agent-memory list --scope {scope} --limit 10",
+        }
+        for candidate in ({"index": info["index"], **brief}, brief, {"count": count}):
+            if fits({**result, scope: candidate}):
+                result[scope] = candidate
+                break
+    for scope in list(result):
+        if fits({**result, scope: scopes[scope]}):
+            result[scope] = scopes[scope]
+    return result
+
+
+def stale(value: object) -> bool | None:
+    if value is None:
+        return None
+    try:
+        date = datetime.fromisoformat(str(value))
+    except ValueError:
+        return True
+    if date.tzinfo is None:
+        date = date.replace(tzinfo=UTC)
+    return date <= datetime.now(UTC)
+
+
+def audit(folder: Path, scope: str, mode: str, size: int) -> dict:
+    index_bytes = len(read(folder / "index.md").encode())
+    notes = []
+    similar = defaultdict(list)
+    for name, text in sorted(okf.concepts(folder).items()):
+        meta, body = okf.parse(text)
+        generated = meta.get("generated") or {}
+        refs = [
+            str(item.get("resource", ""))
+            for item in okf.sources(meta)
+            if isinstance(item, dict)
+        ]
+        notes.append(
+            {
+                "id": name,
+                "type": meta["type"],
+                "modified": str(generated.get("at", ""))
+                if isinstance(generated, dict)
+                else "",
+                "sources": refs,
+                "stale": stale(meta.get("stale_after")),
+            }
+        )
+        similar[" ".join(body.split())].append(name)
+    return {
+        "scope": scope,
+        "mode": mode,
+        "index": str(folder / "index.md"),
+        "index_bytes": index_bytes,
+        "oversized": index_bytes > size,
+        "memories": notes,
+        "possible_duplicates": [ids for ids in similar.values() if len(ids) > 1],
+    }

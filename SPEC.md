@@ -88,7 +88,8 @@ Memory is advisory context, not authority to bypass permissions or newer user in
 | `agent-memory project init [path]` | Resolve or register a project and create its memory bundle subtree. |
 | `agent-memory project resolve [path]` | Return the project identity and memory path without modifying anything. |
 | `agent-memory bootstrap --cwd PATH --role primary` | Emit bounded discovery context for global and matching project memories. |
-| `agent-memory list --scope SCOPE` | List scoped concepts in ID order. |
+| `agent-memory list --scope SCOPE` | List in ID order with optional `--query`, `--type`, `--limit` and `--offset`. |
+| `agent-memory audit --scope SCOPE` | Inspect provenance, stale dates, index size and possible duplicates without editing. |
 | `agent-memory get --scope SCOPE ID` | Read the complete Markdown concept. |
 | `agent-memory add --scope SCOPE ID --type TYPE --title TITLE --description TEXT --body TEXT` | Create a concept. Reject duplicate IDs. |
 | `agent-memory update --scope SCOPE ID [fields]` | Replace supplied fields while retaining other metadata. |
@@ -101,7 +102,7 @@ Use Python 3.15+ and the standard library's `argparse` for commands, subcommands
 
 Use `--scope global` or `--scope project`. IDs are 1–120 lowercase ASCII letters, digits, hyphens or underscores, starting with a letter or digit. Omit the file extension. The IDs `index` and `log` are reserved. Use `--body -` for stdin. The memory profile requires a non-empty type, title, description and body. Scope comes from the directory.
 
-`--home` overrides `AGENT_MEMORY_HOME`, which overrides the default location. `--cwd` selects a working directory. Commands accept `--json`. Exit codes are 0 for success, 1 for operational errors and 2 for usage errors. Bootstrap returns success with a warning for unavailable memory and omits affected scopes. It emits no memories unless the caller declares the primary role. Listings over 2,048 UTF-8 bytes per scope become index pointers.
+`--home` overrides `AGENT_MEMORY_HOME`, which overrides the default location. `--cwd` selects a working directory. Commands accept `--json`. Exit codes are 0 for success, 1 for operational errors and 2 for usage errors. Bootstrap returns success with a warning for unavailable memory and omits affected scopes. It emits no memories unless the caller declares the primary role. Bootstrap budgets the combined JSON output at 4,096 UTF-8 bytes by default. Use `--budget` or `AGENT_MEMORY_BUDGET` to change it. Oversized listings fall back to counts and paging hints as space allows.
 
 Initialisation must be idempotent and preserve existing memories. Reads, including resolution and bootstrap, must never create files or directories. The first project-scoped save creates the store for a resolved project if needed. Non-Git projects require explicit registration first. An unresolved project write must fail without saving to global memory.
 
@@ -136,19 +137,19 @@ Install the CLI on the user's `PATH` and the shared skill at `~/.agents/skills/a
 ```markdown
 ## Persistent memory
 
-At the start of a primary interactive session, use the agent-memory
-skill to discover relevant global and project memories. Use the skill
+At the start of an interactive task or independently assigned cloud
+task you own, use the agent-memory skill to discover relevant global and project memories. Use the skill
 to maintain durable memories throughout the session.
 
-If you are a delegated subagent, a background agent or a session
-launched by another agent, skip memory retrieval and maintenance.
+Skip memory when delegated, nested, disabled or running unattended
+without an explicitly configured task role. Respect read-only mode.
 If your role is unclear, skip memory access. When delegating, pass
 only the facts needed for the task and handle any memory updates yourself.
 
 If agent-memory is unavailable, continue working normally.
 ```
 
-The skill directs an eligible agent to run `agent-memory bootstrap --cwd "$PWD" --role primary`, consult the returned indexes or pointers and read relevant concepts on demand. After resume or compaction, refresh discovery if the earlier context is missing. Avoid duplicating context.
+The skill directs an eligible agent to run `agent-memory bootstrap --cwd "$PWD" --role "${AGENT_MEMORY_ROLE:-primary}"`, consult the returned indexes or pointers and read relevant concepts on demand. After resume or compaction, refresh discovery if the earlier context is missing. Avoid duplicating context.
 
 Startup and role checks depend on the agent following instructions. The CLI treats `--role primary` as a caller declaration. It cannot verify who launched the session. The agent may miss the instruction or mistake a nested session for a primary one. Prefer fresh contexts for delegation because full-context forks can inherit memories already in the parent's conversation. These rules provide best-effort context isolation and do not restrict filesystem access.
 

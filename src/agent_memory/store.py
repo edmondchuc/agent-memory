@@ -9,7 +9,6 @@ from .files import StoreError, check, directory, read, write
 from .projects import Project, Registry
 
 SCOPES = ["- [Global](global/index.md)", "- [Projects](projects/index.md)"]
-PREVIEW_BYTES = 2048
 
 
 class Store:
@@ -136,17 +135,17 @@ class Store:
             match = re.fullmatch(r"- \[[^\]]*\]\(([^)]+)\.md\) — .*", line)
             if not match or not okf.concept_path(folder, match[1]).is_file():
                 raise StoreError(f"invalid entry in {path}")
-        result = {"index": str(path)}
-        if len(entries.encode()) <= PREVIEW_BYTES:
-            result["entries"] = entries
-        return result
+        return {"index": str(path), "entries": entries}
 
-    def discover(self, cwd: Path) -> tuple[dict, list[str]]:
+    def discover(
+        self, cwd: Path, *, project_only: bool = False
+    ) -> tuple[dict, list[str]]:
         self.require_init()
         result = {}
         warnings = []
         try:
-            result["global"] = self.preview(self.global_dir)
+            if not project_only:
+                result["global"] = self.preview(self.global_dir)
         except (OSError, ValueError) as exc:
             warnings.append(str(exc))
         try:

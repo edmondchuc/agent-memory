@@ -8,7 +8,7 @@ import sys
 from contextlib import nullcontext
 from pathlib import Path
 
-from . import okf
+from . import discovery, okf
 from .files import StoreError, directory, locked, read
 from .projects import Registry
 from .store import Store
@@ -52,13 +52,21 @@ def parser() -> argparse.ArgumentParser:
     bootstrap = commands.add_parser(
         "bootstrap", parents=[common], help="discover scoped indexes"
     )
-    bootstrap.add_argument("--role", help="only primary receives discovery context")
-    for command in ("list", "get", "add", "update", "remove"):
+    bootstrap.add_argument("--role", help="primary, cloud or scheduled task owner")
+    bootstrap.add_argument(
+        "--budget", type=discovery.budget, help="total discovery bytes"
+    )
+    for command in ("list", "audit", "get", "add", "update", "remove"):
         child = commands.add_parser(
             command, parents=[common], help=f"{command} scoped memories"
         )
         child.add_argument("--scope", required=True, choices=("global", "project"))
-        if command != "list":
+        if command == "list":
+            child.add_argument("--limit", type=int)
+            child.add_argument("--offset", type=int, default=0)
+            child.add_argument("--type")
+            child.add_argument("--query", help="match ID, title or description")
+        if command not in ("list", "audit"):
             child.add_argument("id", help="lowercase memory ID without .md")
         if command in ("add", "update"):
             child.add_argument(
@@ -96,8 +104,29 @@ def diagnostics(home: Path) -> dict:
 
 
 def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
+    mode = os.getenv("AGENT_MEMORY_MODE", "read-write")
+    role = os.getenv("AGENT_MEMORY_ROLE", getattr(args, "role", "primary"))
+    if mode not in ("read-write", "read-only", "disabled"):
+        raise StoreError("invalid AGENT_MEMORY_MODE")
+    eligible = role in ("primary", "cloud") or (
+        role == "scheduled" and "AGENT_MEMORY_MODE" in os.environ
+    )
+    if command == "bootstrap" and args.role is not None and role != args.role:
+        return {}
+    if not eligible or mode == "disabled":
+        if command == "bootstrap":
+            return {}
+        raise StoreError("memory access disabled for this session")
+    if mode == "read-only" and command in WRITES:
+        raise StoreError("memory is read-only")
+    project_only = role in ("cloud", "scheduled")
+    if project_only and (
+        command in ("doctor", "validate", "reindex", "init", "project init")
+        or getattr(args, "scope", None) == "global"
+    ):
+        raise StoreError("only linked project memory is available")
     if command == "doctor":
-        return diagnostics(home)
+        return {**diagnostics(home), "mode": mode}
     if command == "project resolve":
         registry = Registry(home)
         project = registry.resolve(args.path or cwd)
@@ -128,15 +157,33 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
             if not project:
                 raise StoreError("cannot register project")
             return {"project": project.id, "path": str(store.provision(project))}
-        if command == "bootstrap":
-            result, warnings = store.discover(cwd)
+        if project_only:
+            _, project = store.scope("project", cwd)
+            if not project or not store.registry.config["projects"].get(
+                project.id, {}
+            ).get("link"):
+                raise StoreError("cloud or scheduled task requires a linked project")
+        if command in ("bootstrap", "audit"):
+            size = getattr(args, "budget", None) or discovery.budget(
+                os.getenv("AGENT_MEMORY_BUDGET", "4096")
+            )
+            if command == "audit":
+                folder, _ = store.scope(args.scope, cwd)
+                return discovery.audit(folder, args.scope, mode, size)
+            result, warnings = store.discover(cwd, project_only=project_only)
             for warning in warnings:
                 print(f"warning: {warning}", file=sys.stderr)
-            return result
+            return discovery.bounded(result, size)
         if command in ("get", "list"):
             folder, _ = store.scope(args.scope, cwd)
             if command == "list":
-                return {"entries": okf.listing(folder)}
+                if args.offset < 0 or (args.limit is not None and args.limit < 1):
+                    raise StoreError(
+                        "expected a non-negative offset and positive limit"
+                    )
+                entries = okf.listing(folder, kind=args.type, query=args.query)
+                end = args.offset + args.limit if args.limit else None
+                return {"entries": entries[args.offset : end]}
             path = okf.concept_path(folder, args.id)
             text = read(path)
             okf.parse(text)
@@ -171,8 +218,10 @@ def display(data: dict) -> None:
             if value:
                 print("\n".join(value))
         elif isinstance(value, dict):
-            print(f"{key}: {value['index']}")
-            if value.get("entries"):
+            print(f"{key}: {value.get('index', '')}")
+            if "count" in value:
+                print(value["count"], value.get("hint", ""))
+            elif value.get("entries"):
                 print(value["entries"])
         else:
             print(f"{key}: {value}")
@@ -185,15 +234,12 @@ def main() -> int:
         command += " " + args.operation
     as_json = getattr(args, "json", False)
     try:
-        if command == "bootstrap" and args.role != "primary":
-            data = {}
-        else:
-            default = os.getenv("AGENT_MEMORY_HOME") or "~/.agents/agent-memory"
-            home = getattr(args, "home", Path(default)).expanduser().absolute()
-            # Allow platform aliases such as macOS /tmp above the storage root.
-            home = home.parent.resolve() / home.name
-            cwd = getattr(args, "cwd", Path.cwd())
-            data = run(args, home, cwd, command)
+        default = os.getenv("AGENT_MEMORY_HOME") or "~/.agents/agent-memory"
+        home = getattr(args, "home", Path(default)).expanduser().absolute()
+        # Allow platform aliases such as macOS /tmp above the storage root.
+        home = home.parent.resolve() / home.name
+        cwd = getattr(args, "cwd", Path.cwd())
+        data = run(args, home, cwd, command)
     except (OSError, ValueError) as exc:
         if command == "bootstrap":
             print(f"warning: {exc}", file=sys.stderr)
