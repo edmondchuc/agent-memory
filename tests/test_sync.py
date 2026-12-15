@@ -491,3 +491,24 @@ def test_interrupted_import_then_rollback(task, tmp_path, monkeypatch, remote):
     owner("sync", status=1)
     assert "from peer" in get(owner, "new")
     assert inspect(remote, "rev-parse", "main").strip() == first
+
+
+def test_task_scope_survives_changed_cwd(task, tmp_path, monkeypatch):
+    from agent_memory.files import StoreError
+    from agent_memory.store import Store
+    from agent_memory.sync import require_task_project
+
+    owner = task("owner")
+    other = tmp_path / "other"
+    other.mkdir()
+    owner("project", "init", other)
+    owner("project", "link", "another", "--cwd", other)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+    current = tmp_path / "current"
+    current.symlink_to(tmp_path / "owner")
+    store = Store(tmp_path / "owner-home")
+    require_task_project(store, current, "rdflib")
+    current.unlink()
+    current.symlink_to(other)
+    with pytest.raises(StoreError, match="project changed"):
+        store.scope("project", current)

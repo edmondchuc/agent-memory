@@ -44,6 +44,7 @@ def require_task_project(store: Store, cwd: Path, selected: str | None) -> None:
             )
     elif state["name"] != selected:
         raise StoreError("project outside configured task scope")
+    store.registry.task_project = project
 
 
 def link(store: Store, cwd: Path, key: str) -> None:

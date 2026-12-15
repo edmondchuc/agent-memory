@@ -93,10 +93,6 @@ class Remote:
     def git(self, *args: str, stdin: str = "") -> str:
         env = os.environ.copy()
         for key in (
-            "GIT_AUTHOR_NAME",
-            "GIT_AUTHOR_EMAIL",
-            "GIT_COMMITTER_NAME",
-            "GIT_COMMITTER_EMAIL",
             "GIT_DIR",
             "GIT_COMMON_DIR",
             "GIT_WORK_TREE",
@@ -107,10 +103,19 @@ class Remote:
             "GIT_QUARANTINE_PATH",
         ):
             env.pop(key, None)
-        allowed = set(env.get("GIT_ALLOW_PROTOCOL", "file:https:ssh").split(":"))
+        # Defining GIT_ALLOW_PROTOCOL bypasses Git's protocol.*.allow
+        # settings. Only narrow an existing environment override.
+        if "GIT_ALLOW_PROTOCOL" in env:
+            allowed = set(env["GIT_ALLOW_PROTOCOL"].split(":"))
+            env["GIT_ALLOW_PROTOCOL"] = ":".join(
+                sorted(allowed & {"file", "https", "ssh"})
+            )
         env.update(
             GIT_TERMINAL_PROMPT="0",
-            GIT_ALLOW_PROTOCOL=":".join(sorted(allowed & {"file", "https", "ssh"})),
+            GIT_AUTHOR_NAME="agent-memory",
+            GIT_AUTHOR_EMAIL="agent-memory@localhost",
+            GIT_COMMITTER_NAME="agent-memory",
+            GIT_COMMITTER_EMAIL="agent-memory@localhost",
         )
         try:
             result = subprocess.run(
@@ -118,10 +123,6 @@ class Remote:
                     "git",
                     "-c",
                     "core.hooksPath=/dev/null",
-                    "-c",
-                    "user.name=agent-memory",
-                    "-c",
-                    "user.email=agent-memory@localhost",
                     *args,
                 ],
                 cwd=self.path,

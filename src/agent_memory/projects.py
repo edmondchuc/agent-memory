@@ -69,6 +69,7 @@ def git_common_dir(cwd: Path) -> Path | None:
 
 class Registry:
     def __init__(self, home: Path):
+        self.task_project: Project | None = None
         self.path = home / "config.json"
         self.projects_dir = home / "memory" / "projects"
         check(self.path)
@@ -180,6 +181,8 @@ class Registry:
             project = next((roots[p] for p in (cwd, *cwd.parents) if p in roots), None)
             if project is None:
                 return None
+        if self.task_project is not None and self.task_project != project:
+            raise StoreError("project changed during task")
         known = self.projects.get(project.id)
         location = self.projects_dir / project.id
         check(location)

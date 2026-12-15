@@ -54,17 +54,29 @@ def test_reject_invalid_remotes(url):
         location(url)
 
 
-def test_git_policy_and_commit_identity(bare, monkeypatch):
+def test_git_policy_and_commit_identity(bare, monkeypatch, tmp_path):
     import subprocess
 
+    config = tmp_path / "gitconfig"
+    config.write_text(
+        "[author]\nname = Personal\nemail = author@example.test\n[committer]\nname = Person\nemail = committer@example.test\n"
+    )
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
     monkeypatch.setenv("GIT_AUTHOR_NAME", "Personal Identity")
     monkeypatch.setenv("GIT_COMMITTER_EMAIL", "private@example.test")
     with TemporaryDirectory() as temp:
         Remote(Path(temp), bare, "one").publish({})
     authors = subprocess.check_output(
-        ["git", "--git-dir", bare, "log", "--format=%an %ce", "main"], text=True
+        ["git", "--git-dir", bare, "log", "--format=%an %ae %cn %ce", "main"], text=True
     )
-    assert authors.strip() == "agent-memory agent-memory@localhost"
+    assert (
+        authors.strip()
+        == "agent-memory agent-memory@localhost agent-memory agent-memory@localhost"
+    )
+    config.write_text('[protocol "file"]\nallow = never\n')
+    with TemporaryDirectory() as temp, pytest.raises(StoreError):
+        Remote(Path(temp), bare, "one")
+    config.write_text("")
     monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "https")
     with TemporaryDirectory() as temp, pytest.raises(StoreError):
         Remote(Path(temp), bare, "one")
