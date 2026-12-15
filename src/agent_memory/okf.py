@@ -170,13 +170,18 @@ def index_text(
 ) -> str:
     path = folder / "index.md"
     check(path)
-    if path.exists():
-        text = read(path)
+    return build_index(read(path) if path.exists() else None, heading, lines, root=root)
+
+
+def build_index(
+    text: str | None, heading: str, lines: list[str], *, root: bool = False
+) -> str:
+    if text is not None:
         if root:
             if split_document(text)[0].get("okf_version") != "0.3":
-                raise StoreError(f"expected okf_version 0.3 in {path}")
+                raise StoreError(f"expected okf_version 0.3 in {heading}")
         elif text.startswith("---\n"):
-            raise StoreError(f"unexpected subdirectory frontmatter in {path}")
+            raise StoreError(f"unexpected subdirectory frontmatter in {heading}")
         if START in text or END in text:
             before, _, after = managed(text)
         else:
