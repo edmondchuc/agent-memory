@@ -129,3 +129,9 @@ uv run ty check
 The tests run the installed entry point against temporary stores and real Git repositories. For the remaining Codex acceptance checks, use a disposable project and an isolated store. Start a primary session without mentioning memory and check that bootstrap runs. Give a durable project correction. In an independent session in a linked worktree, request a task affected by the correction and verify that the agent applies it. Repeat in a separate clone and verify the correction is absent. Check the CLI calls in delegated, nested, background and resumed sessions separately from any inherited conversation text.
 
 See [SPEC.md](SPEC.md) for the storage profile, setup rule and acceptance criteria.
+
+### Checkout identity and task scope
+
+The local registry checks the device and inode of the canonical Git common directory or registered non-Git root. This detects many cases where a path is reused. If the directory identity changes, use a fresh memory home or a different checkout path. Keep the old store intact. For a legacy registry without these fields, verify that the checkout is the original one before confirming with `agent-memory project init`. This can reactivate its previous sync link.
+
+Set `AGENT_MEMORY_PROJECT` to the linked remote project key in cloud and scheduled tasks. A home with only one linked project can infer the key. Multiple keys require an explicit selection. Set up and inspect checkout associations outside the restricted task role.

@@ -23,8 +23,12 @@ class Project:
         digest = hashlib.sha256(os.fsencode(self.root)).hexdigest()
         return f"{slug or 'project'}-{digest[:16]}"
 
-    def record(self) -> dict[str, str]:
-        return {"kind": self.kind, "root": str(self.root)}
+    def identity(self) -> list[int]:
+        info = self.root.stat()
+        return [info.st_dev, info.st_ino]
+
+    def record(self) -> dict:
+        return {"kind": self.kind, "root": str(self.root), "identity": self.identity()}
 
 
 def git_common_dir(cwd: Path) -> Path | None:
@@ -136,7 +140,9 @@ class Registry:
             project = Project("directory", cwd)
         else:
             roots = {p.root: p for p in self.projects.values() if p.kind == "directory"}
-            return next((roots[p] for p in (cwd, *cwd.parents) if p in roots), None)
+            project = next((roots[p] for p in (cwd, *cwd.parents) if p in roots), None)
+            if project is None:
+                return None
         known = self.projects.get(project.id)
         location = self.projects_dir / project.id
         check(location)
@@ -144,6 +150,17 @@ class Registry:
             raise StoreError(
                 f"project identity collision or unregistered store: {project.id}"
             )
+        if known is not None:
+            record = self.config["projects"][project.id]
+            if "identity" not in record:
+                if not register:
+                    raise StoreError(
+                        "legacy project identity needs confirmation via project init"
+                    )
+            elif record["identity"] != project.identity():
+                raise StoreError(
+                    "project identity changed at a reused path, use a separate store"
+                )
         return project
 
     def remember(self, project: Project) -> None:
@@ -151,3 +168,6 @@ class Registry:
             self.config["projects"][project.id] = project.record()
             self.save()
             self.projects[project.id] = project
+        elif "identity" not in self.config["projects"][project.id]:
+            self.config["projects"][project.id]["identity"] = project.identity()
+            self.save()

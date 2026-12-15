@@ -287,3 +287,16 @@ def test_manual_edits_and_worktree_share_a_link(task, remote, tmp_path):
     peer("sync")
     assert get(peer, "same") == path.read_text()
     assert inspect(remote, "show", "main:projects/rdflib/same.md") == path.read_text()
+
+
+def test_cloud_access_is_bound_to_one_project(task, tmp_path, repo):
+    owner = task("local")
+    other = tmp_path / "other"
+    git(tmp_path, "clone", repo, other)
+    owner("project", "link", "prez", "--cwd", other)
+    env = {"AGENT_MEMORY_ROLE": "cloud"}
+    owner("list", "--scope", "project", status=1, **env)
+    env["AGENT_MEMORY_PROJECT"] = "rdflib"
+    owner("list", "--scope", "project", **env)
+    owner("sync", "--cwd", other, status=1, **env)
+    assert not owner("bootstrap", "--cwd", other, **env).stdout

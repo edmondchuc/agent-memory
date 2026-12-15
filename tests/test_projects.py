@@ -105,3 +105,56 @@ def test_broken_nested_repo_never_reads_parent(cli, add, repo):
     assert "outer-only" not in result.stdout
     assert "cannot resolve Git identity" in result.stderr
     cli("project", "init", nested, status=1)
+
+
+def test_new_checkout_at_reused_path_does_not_inherit_memories(
+    cli, repo, add, tmp_path
+):
+    cli("init")
+    add("original", "project", cwd=repo)
+    old = repo.rename(tmp_path / "elsewhere")
+    git(tmp_path, "clone", old, repo)
+    result = cli("bootstrap", "--role", "primary", cwd=repo)
+    assert "original.md" not in result.stdout
+    assert "identity" in result.stderr
+    add("new", "project", cwd=repo, status=1)
+    cli("project", "init", repo, status=1)
+
+
+def test_replaced_registered_directory_fails_closed(cli, tmp_path, add):
+    root = tmp_path / "folder"
+    root.mkdir()
+    cli("init")
+    cli("project", "init", root)
+    add("original", "project", cwd=root)
+    root.rename(tmp_path / "moved")
+    root.mkdir()
+    assert "original.md" not in cli("bootstrap", "--role", "primary", cwd=root).stdout
+
+
+def test_cloud_resolution_rejects_unlinked_target(cli, repo):
+    cli("init")
+    cli("project", "init", repo)
+    for role in ("cloud", "scheduled"):
+        result = cli(
+            "project",
+            "resolve",
+            repo,
+            "--json",
+            AGENT_MEMORY_ROLE=role,
+            AGENT_MEMORY_MODE="read-only",
+            status=1,
+        )
+        assert str(repo) not in result.stdout
+
+
+def test_legacy_identity_requires_explicit_confirmation(cli, home, repo, add):
+    cli("init")
+    add("legacy", "project", cwd=repo)
+    config = home / "config.json"
+    data = json.loads(config.read_text())
+    del next(iter(data["projects"].values()))["identity"]
+    config.write_text(json.dumps(data))
+    assert "legacy.md" not in cli("bootstrap", "--role", "primary", cwd=repo).stdout
+    cli("project", "init", repo)
+    assert "legacy.md" in cli("bootstrap", "--role", "primary", cwd=repo).stdout

@@ -169,6 +169,7 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
             "reindex",
             "init",
             "project init",
+            "project resolve",
             "project link",
             "remote add",
         )
@@ -210,11 +211,7 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
                 raise StoreError("cannot register project")
             return {"project": project.id, "path": str(store.provision(project))}
         if project_only:
-            _, project = store.scope("project", cwd)
-            if not project or not store.registry.config["projects"].get(
-                project.id, {}
-            ).get("link"):
-                raise StoreError("cloud or scheduled task requires a linked project")
+            sync.require_task_project(store, cwd, os.getenv("AGENT_MEMORY_PROJECT"))
         if command == "project link" or command.startswith("sync"):
             if command == "project link":
                 sync.link(store, cwd, args.key)

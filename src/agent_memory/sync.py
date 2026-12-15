@@ -27,6 +27,25 @@ def binding(store: Store, project: Project) -> dict | None:
     return record.get("link")
 
 
+def require_task_project(store: Store, cwd: Path, selected: str | None) -> None:
+    _, project = store.scope("project", cwd)
+    state = binding(store, project) if project else None
+    if state is None:
+        raise StoreError("cloud or scheduled task requires a linked project")
+    if selected is None:
+        keys = {
+            record["link"]["name"]
+            for record in store.registry.config["projects"].values()
+            if "link" in record
+        }
+        if len(keys) != 1:
+            raise StoreError(
+                "set AGENT_MEMORY_PROJECT when several projects are linked"
+            )
+    elif state["name"] != selected:
+        raise StoreError("project outside configured task scope")
+
+
 def link(store: Store, cwd: Path, key: str) -> None:
     store.require_init()
     project_key(key)
