@@ -207,7 +207,7 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
         body = sys.stdin.read()
     if command in WRITES and not home.exists():
         raise StoreError("missing memory store, run agent-memory init")
-    with ExitStack() as local:
+    with ExitStack() as project_lock, ExitStack() as local:
         if command in WRITES:
             local.enter_context(locked(home))
         store = Store(home)
@@ -269,6 +269,22 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
             text = read(path)
             okf.parse(text)
             return {"content": text}
+        client = sync.client(store, cwd) if args.scope == "project" else None
+        if client:
+            # Serialise the local change with its publication. Always drop
+            # the home lock before waiting for an in-progress exchange.
+            local.close()
+            project_lock.enter_context(locked(client.folder))
+            local.enter_context(locked(home))
+            store = Store(home)
+            store.registry.task_project = client.project
+            current = sync.client(store, cwd)
+            if current is None or (current.url, current.key) != (
+                client.url,
+                client.key,
+            ):
+                raise StoreError("project link changed before saving")
+            client = current
         fields = {
             key: vars(args)[key]
             for key in ("type", "title", "description")
@@ -284,17 +300,12 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
             getattr(args, "source", None) or [],
         )
         result = {"path": str(path)}
-        if args.scope == "project":
+        if client:
+            local.close()
             try:
-                client = sync.client(store, cwd)
-                if client:
-                    local.close()
-                    result.update(client.exchange())
-                    if (
-                        args.id in result.get("deletions_won", [])
-                        and command != "remove"
-                    ):
-                        result["errors"] = ["remote deletion superseded this edit"]
+                result.update(client.exchange_locked())
+                if args.id in result.get("deletions_won", []) and command != "remove":
+                    result["errors"] = ["remote deletion superseded this edit"]
             except (ValueError, OSError) as exc:
                 result.update(
                     pending=[args.id],

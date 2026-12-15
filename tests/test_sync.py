@@ -600,3 +600,61 @@ def test_review_cannot_override_deleted_local_copy(task):
     owner("sync")
     peer("sync")
     assert "same.md" not in peer("list", "--scope", "project").stdout
+
+
+def test_same_project_waits_before_editing(task, tmp_path, monkeypatch, remote):
+    from contextlib import contextmanager
+    from threading import Event
+
+    from agent_memory import cli
+    from agent_memory.files import locked
+
+    owner = task("owner")
+    save(owner, "same", "initial")
+    local = local_client(tmp_path)
+    waiting = Event()
+
+    @contextmanager
+    def observe_lock(folder):
+        if folder == local.folder:
+            waiting.set()
+        with locked(folder):
+            yield
+
+    monkeypatch.setattr(cli, "locked", observe_lock)
+    args = cli.parser().parse_args(
+        ["update", "same", "--scope", "project", "--body", "first update"]
+    )
+    with ThreadPoolExecutor() as pool:
+        with locked(local.folder):
+            future = pool.submit(
+                cli.run, args, tmp_path / "owner-home", tmp_path / "owner", "update"
+            )
+            assert waiting.wait(10)
+            assert "initial" in get(owner, "same")
+        result = future.result()
+    assert "first update" in inspect(
+        remote, "show", result["revision"] + ":projects/rdflib/same.md"
+    )
+
+
+def test_manual_link_edit_stops_exchange(task, tmp_path, monkeypatch):
+    from agent_memory.files import StoreError
+    from agent_memory.remote import Remote
+
+    task("owner")
+    local = local_client(tmp_path)
+    config = local.store.registry.path
+    original = Remote.prepare
+
+    def edit(self, notes):
+        revision = original(self, notes)
+        data = json.loads(config.read_text())
+        data["projects"][local.folder.name]["link"]["comment"] = "preserve"
+        config.write_text(json.dumps(data))
+        return revision
+
+    monkeypatch.setattr(Remote, "prepare", edit)
+    with pytest.raises(StoreError, match="sync state changed"):
+        local.exchange()
+    assert "preserve" in config.read_text()

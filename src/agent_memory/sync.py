@@ -79,6 +79,7 @@ def review_token(local: str, remote: str) -> str | None:
 
 class Sync:
     def __init__(self, store: Store, project: Project, state: dict):
+        self.project = project
         self.store = store
         self.home = store.registry.path.parent
         self.folder = store.projects / project.id
@@ -130,19 +131,29 @@ class Sync:
         # Never wait for the project lock while holding the shared home
         # lock. Unrelated writers can proceed during every Git operation.
         with locked(self.folder):
-            for attempt in range(3):
-                with locked(self.home):
-                    _, state = self._load()
-                    self.state = deepcopy(state)
-                    original = okf.concepts(self.folder)
-                    okf.lines_for(original)
-                try:
-                    with TemporaryDirectory() as temp:
-                        remote = Remote(Path(temp), self.url, self.key)
-                        return self._attempt(original, remote, resolve, take, reviewed)
-                except Rejected:
-                    if attempt == 2:
-                        raise
+            return self.exchange_locked(resolve, take, reviewed)
+
+    def exchange_locked(
+        self,
+        resolve: str | None = None,
+        take: str | None = None,
+        reviewed: str | None = None,
+    ) -> dict:
+        """Exchange while the caller holds the project directory lock."""
+        for attempt in range(3):
+            with locked(self.home):
+                _, state = self._load()
+                self._expected = state
+                self.state = deepcopy(state)
+                original = okf.concepts(self.folder)
+                okf.lines_for(original)
+            try:
+                with TemporaryDirectory() as temp:
+                    remote = Remote(Path(temp), self.url, self.key)
+                    return self._attempt(original, remote, resolve, take, reviewed)
+            except Rejected:
+                if attempt == 2:
+                    raise
         raise StoreError("sync retry limit reached")
 
     def _load(self) -> tuple[Registry, dict]:
@@ -160,9 +171,14 @@ class Sync:
 
     def _save(self) -> None:
         # Patch just this link into the latest registry under the home lock.
-        registry, _ = self._load()
+        registry, latest = self._load()
+        if latest != self._expected:
+            raise StoreError(
+                "sync state changed during exchange, review before retrying"
+            )
         registry.config["projects"][self.folder.name]["link"] = self.state
         registry.save()
+        self._expected = deepcopy(self.state)
         self.store.registry = registry
 
     def _unchanged(self, original: Snapshot) -> None:
