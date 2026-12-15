@@ -69,6 +69,11 @@ def link(store: Store, cwd: Path, key: str) -> None:
     store.registry.save()
 
 
+def review_token(local: str | None, remote: str) -> str | None:
+    """Bind a decision to both copies, even if another worktree syncs."""
+    return digest(f"{digest(local)}:{digest(remote)}")
+
+
 class Sync:
     def __init__(self, store: Store, project: Project, state: dict):
         self.store = store
@@ -101,9 +106,19 @@ class Sync:
             remote = Remote(Path(temp), self.url, self.key)
             if name not in remote.notes:
                 raise StoreError("remote concept not found")
-            return {"content": remote.notes[name]}
+            path = okf.concept_path(self.folder, name)
+            local = read(path) if path.exists() else None
+            return {
+                "reviewed": review_token(local, remote.notes[name]),
+                "content": remote.notes[name],
+            }
 
-    def exchange(self, resolve: str | None = None, take: str | None = None) -> dict:
+    def exchange(
+        self,
+        resolve: str | None = None,
+        take: str | None = None,
+        reviewed: str | None = None,
+    ) -> dict:
         """Replay against the new tip on contention, never force-push."""
         original = okf.concepts(self.folder)
         okf.lines_for(original)
@@ -111,7 +126,7 @@ class Sync:
             try:
                 with TemporaryDirectory() as temp:
                     remote = Remote(Path(temp), self.url, self.key)
-                    return self._attempt(original, remote, resolve, take)
+                    return self._attempt(original, remote, resolve, take, reviewed)
             except Rejected:
                 if attempt == 2:
                     raise
@@ -160,7 +175,12 @@ class Sync:
                 base.setdefault(name, value)
 
     def _attempt(
-        self, original: Snapshot, remote: Remote, resolve: str | None, take: str | None
+        self,
+        original: Snapshot,
+        remote: Remote,
+        resolve: str | None,
+        take: str | None,
+        reviewed: str | None,
     ) -> dict:
         self._recover(original, remote)
         base = self.state["base"].copy()
@@ -168,9 +188,14 @@ class Sync:
             conflicts = self.state["conflicts"]
             if resolve not in conflicts or take not in ("local", "remote"):
                 raise StoreError("no matching conflict")
-            if digest(remote.notes.get(resolve)) != conflicts[resolve]:
+            if (
+                resolve not in remote.notes
+                or digest(remote.notes[resolve]) != conflicts[resolve]
+                or reviewed
+                != review_token(original.get(resolve), remote.notes[resolve])
+            ):
                 raise StoreError(
-                    "remote changed again, sync and review before resolving"
+                    "conflict changed, sync and review both copies before resolving"
                 )
             # Mark the discarded side as unchanged for this one reconciliation.
             base[resolve] = digest(

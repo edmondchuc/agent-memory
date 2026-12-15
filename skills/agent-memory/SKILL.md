@@ -43,4 +43,4 @@ Use `agent-memory update --scope project ID --body -` with the full replacement 
 
 ## Linked projects
 
-Linked project changes publish automatically. Keep machine-local details out of project concepts. For a conflict, compare the local concept with `agent-memory sync show ID`. Resolve only with a clear choice from the user. Never restore a deleted concept from an older edit. Check `agent-memory sync status` before finishing a linked task and report any pending or conflicting IDs. An offline save can disappear with a disposable workspace.
+Linked project changes publish automatically. Keep machine-local details out of project concepts. For a conflict, compare the local concept with `agent-memory sync show ID`. Resolve only with a clear choice from the user. Pass the `reviewed` token from that comparison to `sync resolve ID --take local|remote --reviewed TOKEN`. Review again if either copy changes. Never restore a deleted concept from an older edit. Check `agent-memory sync status` before finishing a linked task and report any pending or conflicting IDs. An offline save can disappear with a disposable workspace.

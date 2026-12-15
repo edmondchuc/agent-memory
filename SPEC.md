@@ -258,8 +258,8 @@ The CLI uses a temporary bare repository for each attempt. It fetches the curren
 | `agent-memory project link KEY` | Associate the current project and immediately exchange existing concepts. |
 | `agent-memory sync [--if-linked]` | Exchange local and remote changes. The flag skips unlinked projects. |
 | `agent-memory sync status` | Report pending IDs, known conflicts and the last confirmed revision without network access. |
-| `agent-memory sync show ID` | Inspect the current remote version of one linked concept. |
-| `agent-memory sync resolve ID --take local\|remote` | Apply the reviewed choice only if the remote version still matches the observed conflict. |
+| `agent-memory sync show ID` | Inspect the current remote concept and return a review token bound to both copies. |
+| `agent-memory sync resolve ID --take local\|remote --reviewed TOKEN` | Apply the choice only if both copies still match the review and the remote matches the observed conflict. |
 
 ### 12.4. Acceptance checks for project synchronisation
 

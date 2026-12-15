@@ -175,11 +175,34 @@ def test_competing_updates_need_explicit_resolution(task, choice):
     assert status(local)["conflicts"] == ["same"]
     assert "local changes" in get(local, "same")
     assert "peer changes" in local("sync", "show", "same").stdout
+
+    def token():
+        return json.loads(local("sync", "show", "same", "--json").stdout)["reviewed"]
+
+    def resolve(reviewed, status=0):
+        local(
+            "sync",
+            "resolve",
+            "same",
+            "--take",
+            choice,
+            "--reviewed",
+            reviewed,
+            status=status,
+        )
+
+    first = token()
     local("sync", status=1)
     change(peer, "newer changes")
-    local("sync", "resolve", "same", "--take", choice, status=1)
+    resolve(first, status=1)
     local("sync", status=1)
-    local("sync", "resolve", "same", "--take", choice)
+    resolve(first, status=1)
+    second = token()
+    change(local, "updated local changes", status=1)
+    resolve(second, status=1)
+    assert "updated local changes" in get(local, "same")
+    assert "newer changes" in get(peer, "same")
+    resolve(token())
     peer("sync")
     assert get(peer, "same") == get(local, "same")
     assert ("newer changes" if choice == "remote" else "local changes") in get(

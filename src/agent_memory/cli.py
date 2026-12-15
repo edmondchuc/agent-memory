@@ -91,6 +91,9 @@ def parser() -> argparse.ArgumentParser:
     )
     resolve.add_argument("id")
     resolve.add_argument("--take", choices=["local", "remote"], required=True)
+    resolve.add_argument(
+        "--reviewed", required=True, help="review token from sync show"
+    )
     bootstrap = commands.add_parser(
         "bootstrap", parents=[common], help="discover scoped indexes"
     )
@@ -231,7 +234,7 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
             if command == "sync show":
                 return client.show(args.id)
             if command == "sync resolve":
-                return client.exchange(args.id, args.take)
+                return client.exchange(args.id, args.take, args.reviewed)
             return client.exchange()
         if command in ("bootstrap", "audit"):
             size = getattr(args, "budget", None) or discovery.budget(
