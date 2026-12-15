@@ -63,7 +63,7 @@ class Registry:
         self.path = home / "config.json"
         self.projects_dir = home / "memory" / "projects"
         check(self.path)
-        self.config = {"projects": {}}
+        self.config: dict = {"projects": {}}
         if self.path.exists():
             self.config = json.loads(read(self.path))
         if not isinstance(self.config, dict) or not isinstance(

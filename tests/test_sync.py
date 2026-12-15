@@ -1,0 +1,218 @@
+import json
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+from conftest import git
+
+
+@pytest.fixture
+def remote(tmp_path):
+    target = tmp_path / "memory.git"
+    git(tmp_path, "init", "--bare", "-b", "main", target)
+    return target
+
+
+def inspect(remote, *args):
+    return subprocess.check_output(["git", "--git-dir", remote, *args], text=True)
+
+
+@pytest.fixture
+def task(cli, remote, repo, tmp_path):
+    def create(name, key="rdflib", *, link=True):
+        root = tmp_path / name
+        git(tmp_path, "clone", repo, root)
+
+        def run(*args, **kwargs):
+            return cli(
+                *args,
+                cwd=root,
+                AGENT_MEMORY_HOME=str(tmp_path / (name + "-home")),
+                **kwargs,
+            )
+
+        run("init")
+        run("remote", "add", "origin", remote)
+        if link:
+            run("project", "link", key)
+        return run
+
+    return create
+
+
+def save(run, key, body, **kwargs):
+    return run(
+        "add",
+        key,
+        "--scope",
+        "project",
+        "--title",
+        key,
+        "--description",
+        "a fact",
+        "--type",
+        "project",
+        "--body",
+        body,
+        **kwargs,
+    )
+
+
+def get(run, key):
+    return run("get", key, "--scope", "project").stdout
+
+
+def change(run, body, **kwargs):
+    return run("update", "same", "--scope", "project", "--body", body, **kwargs)
+
+
+def status(run):
+    return json.loads(run("sync", "status", "--json").stdout)
+
+
+def test_concurrent_cloud_tasks_and_local_roundtrip(task, remote):
+    local, left, right = task("local"), task("a"), task("b")
+    cloud = {"AGENT_MEMORY_ROLE": "cloud"}
+    assert status(left) == status(right)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [
+            pool.submit(save, run, name, body, **cloud)
+            for run, name, body in [
+                (left, "alpha", "offline install"),
+                (right, "beta", "check release"),
+            ]
+        ]
+        for future in futures:
+            assert "pending: []" in future.result().stdout
+    local("sync")
+    assert "offline install" in get(local, "alpha")
+    assert "check release" in get(local, "beta")
+    local("update", "alpha", "--scope", "project", "--body", "local correction")
+    fresh = task("fresh")
+    assert (
+        "local correction"
+        in fresh("get", "alpha", "--scope", "project", **cloud).stdout
+    )
+    assert not status(fresh)["pending"]
+    assert "alpha.md" in inspect(remote, "show", "main:projects/rdflib/index.md")
+    fresh("validate")
+
+
+def test_cross_project_exclusion_and_modes(task, remote):
+    left = task("left")
+    right = task("right", "prez")
+    save(left, "same", "RDFLib only")
+    save(right, "same", "Prez only")
+    before = inspect(remote, "rev-parse", "main:projects/prez")
+    left(
+        "add",
+        "secret",
+        "--scope",
+        "global",
+        "--title",
+        "Personal",
+        "--description",
+        "Private",
+        "--type",
+        "user",
+        "--body",
+        "personal only",
+    )
+    change(left, "updated")
+    assert before == inspect(remote, "rev-parse", "main:projects/prez")
+    assert "Prez only" in get(right, "same")
+    assert "updated" in get(left, "same")
+    files = inspect(remote, "ls-tree", "--name-only", "-r", "main")
+    assert set(files.splitlines()) == {
+        "index.md",
+        "projects/index.md",
+        "projects/prez/index.md",
+        "projects/prez/same.md",
+        "projects/rdflib/index.md",
+        "projects/rdflib/same.md",
+    }
+    assert "personal only" not in inspect(
+        remote, "show", "main:projects/rdflib/same.md"
+    )
+    for role in ("cloud", "scheduled"):
+        env = {"AGENT_MEMORY_ROLE": role, "AGENT_MEMORY_MODE": "read-only"}
+        data = json.loads(left("bootstrap", "--json", **env).stdout)
+        assert set(data) == {"project"}
+        left("list", "--scope", "global", **env, status=1)
+        change(left, "no", **env, status=1)
+        left("sync", **env, status=1)
+        assert "updated" in left("get", "same", "--scope", "project", **env).stdout
+    other = task("new", link=False)
+    assert "same" not in other("bootstrap", "--role", "primary").stdout
+    assert not status(other)["linked"]
+    other("sync", "--if-linked")
+    other("project", "link", "../other", status=1)
+    left("project", "link", "prez", status=1)
+
+
+def test_offline_pending_survives_and_retries(task, remote, tmp_path):
+    owner = task("local")
+    away = remote.rename(tmp_path / "offline")
+    result = save(owner, "same", "pending note", status=1)
+    assert "saved locally" in result.stderr
+    assert status(owner)["pending"] == ["same"]
+    assert "pending note" in get(owner, "same")
+    assert "same.md" in owner("bootstrap", "--role", "primary").stdout
+    away.rename(remote)
+    owner("sync")
+    assert not status(owner)["pending"]
+    assert "pending note" in get(task("later"), "same")
+
+
+@pytest.mark.parametrize("choice", ["local", "remote"])
+def test_competing_updates_need_explicit_resolution(task, choice):
+    local = task("local")
+    save(local, "same", "start")
+    peer = task("peer")
+    change(peer, "peer changes")
+    change(local, "local changes", status=1)
+    assert status(local)["conflicts"] == ["same"]
+    assert "local changes" in get(local, "same")
+    assert "peer changes" in local("sync", "show", "same").stdout
+    local("sync", status=1)
+    change(peer, "newer changes")
+    local("sync", "resolve", "same", "--take", choice, status=1)
+    local("sync", status=1)
+    local("sync", "resolve", "same", "--take", choice)
+    peer("sync")
+    assert get(peer, "same") == get(local, "same")
+    assert ("newer changes" if choice == "remote" else "local changes") in get(
+        peer, "same"
+    )
+    assert status(local)["conflicts"] == []
+
+
+def test_stale_edit_cannot_restore_removed_memory(task, remote):
+    local = task("local")
+    save(local, "same", "original")
+    peer = task("peer")
+    local("remove", "same", "--scope", "project")
+    assert "deletion" in change(peer, "stale", status=1).stderr
+    peer("sync")
+    assert "same.md" not in inspect(remote, "ls-tree", "--name-only", "-r", "main")
+    assert "same" not in peer("list", "--scope", "project").stdout
+
+
+def test_failed_push_preserves_pending_and_index_notes(task, remote):
+    local = task("local")
+    folder = Path(json.loads(local("project", "resolve", "--json").stdout)["path"])
+    index = folder / "index.md"
+    index.write_text(index.read_text() + "Local notes\n")
+    git(remote, "config", "receive.denyNonFastForwards", "true")
+    hook = remote / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o700)
+    save(local, "same", "retained", status=1)
+    assert "retained" in get(local, "same")
+    assert status(local)["pending"] == ["same"]
+    hook.unlink()
+    local("sync")
+    assert "Local notes" in index.read_text()
+    assert "Local notes" not in inspect(remote, "show", "main:projects/rdflib/index.md")
+    assert not status(local)["pending"]

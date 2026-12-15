@@ -8,12 +8,23 @@ import sys
 from contextlib import nullcontext
 from pathlib import Path
 
-from . import discovery, okf
+from . import discovery, okf, sync
 from .files import StoreError, directory, locked, read
 from .projects import Registry
 from .store import Store
 
-WRITES = {"init", "project init", "add", "update", "remove", "reindex"}
+WRITES = {
+    "remote add",
+    "project link",
+    "sync",
+    "sync resolve",
+    "init",
+    "project init",
+    "add",
+    "update",
+    "remove",
+    "reindex",
+}
 
 
 def parser() -> argparse.ArgumentParser:
@@ -49,6 +60,33 @@ def parser() -> argparse.ArgumentParser:
     for operation in ("init", "resolve"):
         child = sub.add_parser(operation, parents=[common])
         child.add_argument("path", type=Path, nargs="?")
+    attach = sub.add_parser(
+        "link", parents=[common], help="link and synchronise the current project"
+    )
+    attach.add_argument("key")
+    remote = commands.add_parser(
+        "remote", parents=[common], help="configure a private memory repository"
+    )
+    setup = remote.add_subparsers(dest="operation", required=True).add_parser(
+        "add", parents=[common]
+    )
+    setup.add_argument("name", choices=["origin"])
+    setup.add_argument("url")
+    exchange = commands.add_parser(
+        "sync", parents=[common], help="exchange linked project memories"
+    )
+    exchange.add_argument(
+        "--if-linked", action="store_true", help="skip unlinked projects"
+    )
+    ops = exchange.add_subparsers(dest="operation")
+    ops.add_parser("status", parents=[common], help="show pending local changes")
+    show = ops.add_parser("show", parents=[common], help="inspect a remote memory")
+    show.add_argument("id")
+    resolve = ops.add_parser(
+        "resolve", parents=[common], help="resolve a reviewed conflict"
+    )
+    resolve.add_argument("id")
+    resolve.add_argument("--take", choices=["local", "remote"], required=True)
     bootstrap = commands.add_parser(
         "bootstrap", parents=[common], help="discover scoped indexes"
     )
@@ -121,7 +159,16 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
         raise StoreError("memory is read-only")
     project_only = role in ("cloud", "scheduled")
     if project_only and (
-        command in ("doctor", "validate", "reindex", "init", "project init")
+        command
+        in (
+            "doctor",
+            "validate",
+            "reindex",
+            "init",
+            "project init",
+            "project link",
+            "remote add",
+        )
         or getattr(args, "scope", None) == "global"
     ):
         raise StoreError("only linked project memory is available")
@@ -150,6 +197,8 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
         if command in ("init", "reindex"):
             store.initialise(reindex=command == "reindex")
             return {"home": str(home)}
+        if command == "remote add":
+            return sync.configure(store, args.url)
         if command == "validate":
             return {"errors": store.validate()}
         if command == "project init":
@@ -163,6 +212,21 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
                 project.id, {}
             ).get("link"):
                 raise StoreError("cloud or scheduled task requires a linked project")
+        if command == "project link" or command.startswith("sync"):
+            if command == "project link":
+                sync.link(store, cwd, args.key)
+            client = sync.client(store, cwd)
+            if client is None:
+                if command == "sync status" or (command == "sync" and args.if_linked):
+                    return {"linked": False}
+                raise StoreError("project is not linked")
+            if command == "sync status":
+                return client.status()
+            if command == "sync show":
+                return client.show(args.id)
+            if command == "sync resolve":
+                return client.exchange(args.id, args.take)
+            return client.exchange()
         if command in ("bootstrap", "audit"):
             size = getattr(args, "budget", None) or discovery.budget(
                 os.getenv("AGENT_MEMORY_BUDGET", "4096")
@@ -202,7 +266,23 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
             body,
             getattr(args, "source", None) or [],
         )
-        return {"path": str(path)}
+        result = {"path": str(path)}
+        if args.scope == "project":
+            try:
+                client = sync.client(store, cwd)
+                if client:
+                    result.update(client.exchange())
+                    if (
+                        args.id in result.get("deletions_won", [])
+                        and command != "remove"
+                    ):
+                        result["errors"] = ["remote deletion superseded this edit"]
+            except (ValueError, OSError) as exc:
+                result.update(
+                    pending=[args.id],
+                    errors=[f"saved locally, publication unconfirmed: {exc}"],
+                )
+        return result
 
 
 def display(data: dict) -> None:
@@ -230,7 +310,7 @@ def display(data: dict) -> None:
 def main() -> int:
     args = parser().parse_args()
     command = args.command
-    if command == "project":
+    if getattr(args, "operation", None):
         command += " " + args.operation
     as_json = getattr(args, "json", False)
     try:
