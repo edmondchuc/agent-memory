@@ -48,6 +48,7 @@ class Remote:
         self.key = project_key(key)
         self.prefix = "projects/" + self.key + "/"
         self.git("init", "--bare", "--initial-branch=main", "--quiet")
+        self.protocols = self._protocols()
         self.parent = ""
         heads = self.git("ls-remote", "--heads", self.url)
         if heads:
@@ -90,6 +91,37 @@ class Remote:
         # Validate the managed boundaries even on a pull with no local changes.
         okf.build_index(self.index, self.key, okf.lines_for(self.notes))
 
+    def _protocols(self) -> str:
+        # URL rewrites can select a different transport. Git's environment
+        # allowlist replaces configured policy, so intersect it first.
+        supported = {"file", "https", "ssh"}
+        if "GIT_ALLOW_PROTOCOL" in os.environ:
+            return ":".join(
+                sorted(
+                    supported.intersection(os.environ["GIT_ALLOW_PROTOCOL"].split(":"))
+                )
+            )
+
+        def policy(key: str, default: str) -> str:
+            return (
+                self.git("config", "--default", default, "--get", key).strip().lower()
+            )
+
+        default = policy("protocol.allow", "")
+        from_user = os.getenv("GIT_PROTOCOL_FROM_USER", "1").lower() in (
+            "true",
+            "yes",
+            "on",
+            "1",
+        )
+        allowed = []
+        for name in sorted(supported):
+            fallback = default or ("user" if name == "file" else "always")
+            rule = policy(f"protocol.{name}.allow", fallback)
+            if rule == "always" or (rule == "user" and from_user):
+                allowed.append(name)
+        return ":".join(allowed)
+
     def git(self, *args: str, stdin: str = "") -> str:
         env = os.environ.copy()
         for key in (
@@ -103,13 +135,8 @@ class Remote:
             "GIT_QUARANTINE_PATH",
         ):
             env.pop(key, None)
-        # Defining GIT_ALLOW_PROTOCOL bypasses Git's protocol.*.allow
-        # settings. Only narrow an existing environment override.
-        if "GIT_ALLOW_PROTOCOL" in env:
-            allowed = set(env["GIT_ALLOW_PROTOCOL"].split(":"))
-            env["GIT_ALLOW_PROTOCOL"] = ":".join(
-                sorted(allowed & {"file", "https", "ssh"})
-            )
+        if args[0] in ("ls-remote", "fetch", "push"):
+            env["GIT_ALLOW_PROTOCOL"] = self.protocols
         env.update(
             GIT_TERMINAL_PROMPT="0",
             GIT_AUTHOR_NAME="agent-memory",

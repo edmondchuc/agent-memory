@@ -134,3 +134,25 @@ def test_repair_all_indexes_preserves_notes(bare, tmp_path):
     ):
         text = (work / file).read_text()
         assert "User note" in text and entry in text
+
+
+def test_git_url_rewrite_cannot_expand_transport_policy(bare, tmp_path, monkeypatch):
+    config = tmp_path / "gitconfig"
+    config.write_text(
+        '[url "git://example.invalid/"]\n    insteadOf = https://example.invalid/\n'
+    )
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    monkeypatch.delenv("GIT_ALLOW_PROTOCOL", raising=False)
+    with TemporaryDirectory() as temp:
+        remote = Remote(Path(temp), bare, "one")
+        # Inspect the effective policy locally, without contacting a network.
+        assert "git" not in remote.protocols.split(":")
+        assert (
+            remote.git(
+                "ls-remote", "--get-url", "https://example.invalid/memory"
+            ).strip()
+            == "git://example.invalid/memory"
+        )
+    monkeypatch.setenv("GIT_PROTOCOL_FROM_USER", "0")
+    with TemporaryDirectory() as temp, pytest.raises(StoreError):
+        Remote(Path(temp), bare, "one")
