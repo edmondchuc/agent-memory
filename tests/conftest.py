@@ -25,7 +25,11 @@ def cli(tmp_path, home):
             text=True,
             capture_output=True,
             env={
-                **os.environ,
+                **{
+                    k: v
+                    for k, v in os.environ.items()
+                    if not k.startswith("AGENT_MEMORY_")
+                },
                 "AGENT_MEMORY_HOME": str(home),
                 "HOME": str(tmp_path),
                 "CODEX_HOME": str(tmp_path / ".codex"),

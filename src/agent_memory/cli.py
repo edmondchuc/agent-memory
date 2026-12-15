@@ -63,7 +63,10 @@ def parser() -> argparse.ArgumentParser:
     attach = sub.add_parser(
         "link", parents=[common], help="link and synchronise the current project"
     )
-    attach.add_argument("key")
+    attach.add_argument(
+        "key",
+        help="remote project ID. Linking publishes existing project memories immediately",
+    )
     remote = commands.add_parser(
         "remote", parents=[common], help="configure a private memory repository"
     )
@@ -294,6 +297,20 @@ def display(data: dict) -> None:
                 print("\n".join(value), file=sys.stderr)
             else:
                 print("Store is valid.")
+        elif key == "memories":
+            for note in value:
+                print(
+                    f"{note['id']} ({note['type']})  modified {note['modified'] or 'unknown'}"
+                )
+                for source in note["sources"]:
+                    print(f"  source: {source}")
+                if note["stale"]:
+                    print("  warning: expired or invalid stale_after")
+        elif key == "oversized" and value:
+            print(
+                "warning: index exceeds discovery budget, filter or page results",
+                file=sys.stderr,
+            )
         elif key == "entries":
             if value:
                 print("\n".join(value))

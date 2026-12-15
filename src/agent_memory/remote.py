@@ -43,7 +43,7 @@ class Rejected(StoreError):
 
 class Remote:
     def __init__(self, path: Path, url: str, key: str):
-        self.path = path
+        self.path = path.resolve(strict=True)
         self.url = location(url)
         self.key = project_key(key)
         self.prefix = "projects/" + self.key + "/"
@@ -69,6 +69,9 @@ class Remote:
             self.git("read-tree", "--empty")
         self.root = self.tree("")
         self.projects = self.tree("projects") if "projects" in self.root else {}
+        if "index.md" in self.root:
+            root = self.blob(self.root, "index.md")
+            okf.build_index(root, "Agent memory", [], root=True)
         self.files = (
             self.tree("projects/" + self.key) if self.key in self.projects else {}
         )
@@ -79,7 +82,7 @@ class Remote:
             if not file.endswith(".md"):
                 raise StoreError("unexpected file in remote project")
             name = file[:-3]
-            okf.concept_path(path, name)
+            okf.concept_path(self.path, name)
             text = self.blob(self.files, file)
             okf.parse(text)
             self.notes[name] = text

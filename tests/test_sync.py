@@ -247,3 +247,43 @@ def test_independent_add_conflict_then_forget(task):
     two("sync")
     assert "same" not in two("list", "--scope", "project").stdout
     assert not status(two)["pending"]
+
+
+def test_remote_symlink_rejected_before_local_changes(task, remote, tmp_path):
+    local = task("local")
+    save(local, "same", "safe")
+    other = tmp_path / "external"
+    git(tmp_path, "clone", remote, other)
+    (other / "projects/rdflib/bad.md").symlink_to(tmp_path / "outside")
+    git(other, "add", "projects/rdflib/bad.md")
+    git(
+        other,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "-m",
+        "test: add unsafe link",
+    )
+    git(other, "push", "origin", "main")
+    before = status(local)
+    assert "symlink" in local("sync", status=1).stderr
+    assert before == status(local) and "safe" in get(local, "same")
+
+
+def test_manual_edits_and_worktree_share_a_link(task, remote, tmp_path):
+    local = task("local")
+    save(local, "same", "first version")
+    tree = tmp_path / "worktree"
+    git(tmp_path / "local", "worktree", "add", "-b", "refactor", tree)
+    peer = task("peer")
+    folder = Path(json.loads(local("project", "resolve", "--json").stdout)["path"])
+    path = folder / "same.md"
+    path.write_text(path.read_text().replace("first version", "manual edit"))
+    assert status(local)["pending"] == ["same"]
+    local("sync", "--cwd", tree)
+    assert not status(local)["pending"]
+    peer("sync")
+    assert get(peer, "same") == path.read_text()
+    assert inspect(remote, "show", "main:projects/rdflib/same.md") == path.read_text()
