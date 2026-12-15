@@ -216,3 +216,34 @@ def test_failed_push_preserves_pending_and_index_notes(task, remote):
     assert "Local notes" in index.read_text()
     assert "Local notes" not in inspect(remote, "show", "main:projects/rdflib/index.md")
     assert not status(local)["pending"]
+
+
+def test_missing_directory_or_corrupt_baseline_never_deletes_remote(
+    task, remote, tmp_path
+):
+    owner = task("owner")
+    save(owner, "same", "kept")
+    before = inspect(remote, "rev-parse", "main")
+    path = Path(json.loads(owner("project", "resolve", "--json").stdout)["path"])
+    moved = path.rename(tmp_path / "moved")
+    for command in [("init",), ("project", "init"), ("sync",), ("reindex",)]:
+        owner(*command, status=1)
+    save(owner, "new", "local", status=1)
+    moved.rename(path)
+    registry = tmp_path / "owner-home/config.json"
+    config = json.loads(registry.read_text())
+    del config["projects"][path.name]["link"]["revision"]
+    registry.write_text(json.dumps(config))
+    owner("sync", status=1)
+    assert inspect(remote, "rev-parse", "main") == before
+
+
+def test_independent_add_conflict_then_forget(task):
+    one = task("first")
+    two = task("second")
+    save(one, "same", "different")
+    save(two, "same", "other", status=1)
+    one("remove", "same", "--scope", "project")
+    two("sync")
+    assert "same" not in two("list", "--scope", "project").stdout
+    assert not status(two)["pending"]

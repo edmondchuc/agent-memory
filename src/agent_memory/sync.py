@@ -59,14 +59,8 @@ class Sync:
         if not isinstance(url, str) or not url:
             raise StoreError("missing memory remote")
         self.url = url
-        if not isinstance(state, dict) or not isinstance(state.get("name"), str):
-            raise StoreError("invalid project link")
         self.key = project_key(state["name"])
-        for field in ("base", "conflicts"):
-            if not isinstance(state.get(field), dict):
-                raise StoreError("invalid sync state")
-        if not self.folder.is_dir():
-            raise StoreError("missing linked project store, restore it before syncing")
+        store.registry.check_store(project.id)
 
     def status(self) -> dict:
         base = self.state["base"]
@@ -107,7 +101,9 @@ class Sync:
         self, original: Snapshot, remote: Remote, resolve: str | None, take: str | None
     ) -> dict:
         base = self.state["base"].copy()
-        if self.state["revision"] and not remote.parent:
+        if self.state["revision"] and (
+            not remote.parent or self.key not in remote.projects
+        ):
             raise StoreError("remote history missing, refusing to replace local memory")
         if resolve is not None:
             conflicts = self.state["conflicts"]
@@ -121,8 +117,15 @@ class Sync:
             base[resolve] = digest(
                 (remote.notes if take == "local" else original).get(resolve)
             )
+        # Even two concurrent creations acquire a shared history once the
+        # conflict is observed. A later deletion of either side must stick.
+        for name, remote_hash in self.state["conflicts"].items():
+            if name not in base and (name not in original or name not in remote.notes):
+                base[name] = remote_hash
         plan = reconcile(base, original, remote.notes)
         index = okf.index_text(self.folder, self.folder.name, okf.lines_for(plan.local))
+        path = self.folder / "index.md"
+        previous_index = read(path) if path.exists() else None
         revision = remote.publish(plan.remote)
         if original != okf.concepts(self.folder):
             raise StoreError("local files changed during sync, retry after review")
@@ -131,7 +134,10 @@ class Sync:
                 write(okf.concept_path(self.folder, name), text)
         for name in original.keys() - plan.local.keys():
             okf.concept_path(self.folder, name).unlink()
-        path = self.folder / "index.md"
+        if previous_index != (read(path) if path.exists() else None):
+            index = okf.index_text(
+                self.folder, self.folder.name, okf.lines_for(plan.local)
+            )
         if not path.exists() or read(path) != index:
             write(path, index)
 

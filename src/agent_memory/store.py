@@ -29,6 +29,8 @@ class Store:
         return [f"- [{key}]({key}/index.md)" for key in sorted(ids)]
 
     def indexes(self) -> dict[Path, str]:
+        for key in self.registry.projects:
+            self.registry.check_store(key)
         result = {
             self.bundle: okf.index_text(self.bundle, "Agent memory", SCOPES, root=True),
             self.projects: okf.index_text(
@@ -65,6 +67,7 @@ class Store:
 
     def provision(self, project: Project) -> Path:
         self.require_init()
+        self.registry.check_store(project.id)
         folder = self.projects / project.id
         index = okf.index_text(folder, project.id, okf.listing(folder))
         parent = okf.index_text(self.projects, "Projects", self.project_lines(project))

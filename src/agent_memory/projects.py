@@ -85,7 +85,42 @@ class Registry:
                 or project.id != key
             ):
                 raise StoreError(f"invalid project identity or collision: {key}")
+            if "link" in record:
+                self._validate_link(key, record["link"])
             self.projects[key] = project
+
+    def _validate_link(self, key: str, link: dict) -> None:
+        # Corrupt state or a missing directory must not become a mass deletion.
+        if (
+            not isinstance(link, dict)
+            or not isinstance(link.get("name"), str)
+            or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,119}", link["name"])
+            or "revision" not in link
+            or (
+                link["revision"] is not None
+                and not re.fullmatch(r"[a-f0-9]{40,64}", str(link["revision"]))
+            )
+            or not isinstance(self.config.get("remote"), str)
+        ):
+            raise StoreError(f"invalid project link: {key}")
+        for field in ("base", "conflicts"):
+            hashes = link.get(field)
+            if not isinstance(hashes, dict) or any(
+                not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,119}", name)
+                or not isinstance(value, str)
+                or not re.fullmatch(r"[a-f0-9]{64}", value)
+                for name, value in hashes.items()
+            ):
+                raise StoreError(f"invalid sync state: {key}")
+
+    def check_store(self, key: str) -> None:
+        if "link" in self.config["projects"].get(key, {}):
+            folder = self.projects_dir / key
+            check(folder)
+            if not folder.is_dir():
+                raise StoreError(
+                    "missing linked project store, restore it before syncing"
+                )
 
     def save(self) -> None:
         write(self.path, json.dumps(self.config, indent=2, sort_keys=True) + "\n")
