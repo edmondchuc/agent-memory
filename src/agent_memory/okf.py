@@ -36,6 +36,7 @@ def split_document(text: str) -> tuple[dict[str, Any], str]:
     # Tagged scalars can fail inside ruamel constructors before a YAMLError.
     except (
         YAMLError,
+        AssertionError,
         ValueError,
         RecursionError,
         LookupError,

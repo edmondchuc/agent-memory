@@ -253,12 +253,13 @@ def test_provenance_and_substantive_updates(cli, home):
     assert snapshot(home) == before
 
 
-def test_invalid_tagged_scalar_returns_json(cli, home, add):
+@pytest.mark.parametrize("value", ["!!bool maybe", "!!omap [{a: b}, {a: c}]"])
+def test_invalid_tagged_scalar_returns_json(cli, home, add, value):
     cli("init")
     add()
     path = home / "memory/global/style.md"
     path.write_text(
-        path.read_text().replace("type: feedback", "type: feedback\nflag: !!bool maybe")
+        path.read_text().replace("type: feedback", f"type: feedback\nflag: {value}")
     )
     result = cli("validate", "--json", status=1)
     assert "invalid YAML" in json.loads(result.stdout)["errors"][0]
