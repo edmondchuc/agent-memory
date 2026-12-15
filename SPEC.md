@@ -1,6 +1,6 @@
 # agent-memory — Technical specification
 
-**Status:** Draft v0.13 · 16 December 2026
+**Status:** Draft v0.14 · 16 December 2026
 
 A portable, local-first persistent memory system for coding agents, inspired by Claude Code auto memory. This is a living specification; proposals are not final decisions.
 
@@ -118,7 +118,7 @@ For Git projects, run `git rev-parse --path-format=absolute --git-common-dir` fr
 
 If a Git worktree is detected but its identity cannot be resolved, skip project memory and report the problem. Never register that worktree as a separate non-Git project. Non-Git projects require no Git installation. Register a canonical root explicitly with `agent-memory project init [path]`. For descendants, the nearest registered ancestor wins. Unregistered non-Git locations get global memory only.
 
-The `projects` mapping in `config.json` records each ID with its kind (`git` or `directory`) and canonical absolute root. Resolve symlinks before hashing the filesystem bytes of the path. The CLI rejects an existing store without a matching registry entry. For non-Git projects the registered directory itself supplies the label and hash input.
+The `projects` mapping in `config.json` records each ID with its kind (`git` or `directory`) and canonical absolute root. Record the device and inode of the root and check both on reuse. For a linked store, also check the device and inode of the local memory directory and require its managed index. A legacy record missing this metadata needs explicit confirmation with `project init` in the original checkout. Resolve symlinks before hashing the filesystem bytes of the path. The CLI rejects an existing store without a matching registry entry. For non-Git projects the registered directory itself supplies the label and hash input.
 
 Moving a repository to a different canonical path creates a new identity. Preserve the old store without automatically migrating, merging, deleting or reassociating its memories. Write no identity metadata into the repository. Manual relocation or aliases may be considered after the MVP.
 
@@ -204,7 +204,7 @@ Start with personal use. A local checkout and independently assigned Codex Cloud
 - **Selection.** Before saving, check existing memories, repository instructions, code and Git history. Keep information a future agent would otherwise lose. For example, save the reason a downstream consumer depends on a compatibility workaround. Skip a description of the workaround if the code already explains it.
 - **Ownership.** Keep explicit working agreements in `AGENTS.md`, repeatable procedures in skills and operational controls in configuration. A learned preference remains advisory. Suggest an instruction change when a correction should become a permanent rule.
 - **Freshness and provenance.** Have the CLI maintain a UTC modification time on creation and substantive updates. Preserve the origin of a correction or decision when known, such as a PR review link. Prefer OKF-native fields and document any extensions. Reindexing and syncing leave those timestamps unchanged. A recent edit alone cannot establish accuracy or resolve conflicting claims.
-- **Discovery.** Apply a configurable budget to the whole initial discovery step. When a scope exceeds the budget, return a count and a way to filter or page through entries. The skill should avoid immediately fetching the entire listing. Continue to load bodies on demand.
+- **Discovery.** Apply a configurable budget to the whole initial discovery step. Reserve space for project and global counts before including hints or complete listings. Prioritise the project if space is insufficient for both counts. Include filtering or paging guidance when it fits. The skill should avoid immediately fetching the entire listing. Continue to load bodies on demand.
 - **Inspection and maintenance.** Show the selected scope, access mode, index size and available provenance. Warn about oversized indexes. Let the skill identify duplicate, conflicting or stale entries and suggest consolidation. An audit alone must leave memories untouched.
 
 ### 12.2. Determine access by task ownership
@@ -219,7 +219,7 @@ The primary agent owns the task assigned by the user. A cloud task can keep that
 | Scheduled automation | None unless explicitly configured for a scope and mode |
 | Unknown role or unrecognised background session | None |
 
-Use `AGENT_MEMORY_ROLE=cloud` for independent cloud tasks and `AGENT_MEMORY_ROLE=scheduled` for scheduled runs with an explicit mode. Both require a linked project. Local bootstrap takes `--role primary`. Set `AGENT_MEMORY_MODE` to `disabled`, `read-only` or `read-write` (default). Configuration may restrict eligible agents further. Disabled mode skips discovery and persistence. Read-only mode permits retrieval and prevents edits and publication. Test role and mode independently. Consider separate subagent memories only after evaluating the parent-owned workflow.
+Use `AGENT_MEMORY_ROLE=cloud` for independent cloud tasks and `AGENT_MEMORY_ROLE=scheduled` for scheduled runs with an explicit mode. Both require a linked project. Bind access to the selected project for the entire command. Set `AGENT_MEMORY_PROJECT` to the remote key when the home has more than one linked key. Local bootstrap takes `--role primary`. Set `AGENT_MEMORY_MODE` to `disabled`, `read-only` or `read-write` (default). Configuration may restrict eligible agents further. Disabled mode skips discovery and persistence. Read-only mode permits retrieval and prevents edits and publication. Test role and mode independently. Consider separate subagent memories only after evaluating the parent-owned workflow.
 
 ### 12.3. Optional project-only Git synchronisation
 
@@ -242,7 +242,7 @@ Explicitly link each participating checkout or cloud task to a portable project 
 
 The CLI imports and publishes concepts only for the linked project. Bootstrap never exposes the remote root or all-project index. Repository credentials can grant access to every project, so this layout assumes personal use. Revisit separate repositories if collaborators need different access rights.
 
-Use the Git authentication already configured in each local or cloud environment. The environment supplies read access to the private memory repository and write access when publishing. Agent-memory leaves credential management to Git. If access fails, report the failed operation and preserve any pending local changes.
+Use the Git authentication already configured in each local or cloud environment. The environment supplies read access to the private memory repository and write access when publishing. Agent-memory leaves credential management to Git. Limit Git transports to local files, SSH and HTTPS within the environment’s allowed protocols. Use the agent-memory identity for both author and committer. If access fails, report the failed operation and preserve any pending local changes.
 
 Only project concepts participate. Global memories stay local, even when a project is linked. Exclude machine-specific preferences, local paths, checkout IDs, configuration and sync state from publication. Rebuild managed index entries from the reconciled concepts and preserve user-authored notes.
 
@@ -252,12 +252,16 @@ When two agents write concurrently, retry independent changes against the new re
 
 The CLI uses a temporary bare repository for each attempt. It fetches the current tree on `main` without checking files out. It imports only the linked directory's concepts, preserves existing notes outside managed index sections and regenerates managed entries. The local registry stores a SHA-256 fingerprint per last shared concept. A three-way comparison detects changes on either side. Equal content with different CLI edit times converges. Conflicting edits retain both copies and their common baseline until resolved. Deletions win over concurrent changes to the same memory. The CLI reports the discarded edit. A rejected push retries from a fresh tip up to three attempts in total.
 
+Before pushing or importing, record the fetched project revision, proposed commit and concept hashes in the local registry. On retry, check Git ancestry and compare current files with the recorded hashes to recover a confirmed push or a partial import. Fetch older history when necessary. Refuse to infer deletions from a missing or replaced store, a missing linked index or a rollback of confirmed history. Clear the pending record only after applying the changes and saving the baseline.
+
+Serialise exchanges per project. Release the shared home lock during Git operations. Reload the registry before updating a link so changes to other projects survive. Check file contents immediately before replacement or removal and stop on unexpected edits. External editors do not acquire CLI locks, so simultaneous manual writes can still race the final filesystem operation.
+
 | Command | Behaviour |
 |---|---|
 | `agent-memory remote add origin URL` | Configure one dedicated remote in the local memory registry. |
 | `agent-memory project link KEY` | Associate the current project and immediately exchange existing concepts. |
 | `agent-memory sync [--if-linked]` | Exchange local and remote changes. The flag skips unlinked projects. |
-| `agent-memory sync status` | Report pending IDs, known conflicts and the last confirmed revision without network access. |
+| `agent-memory sync status` | Report pending IDs, interrupted exchanges (`recovery_pending`), known conflicts and the last confirmed revision without network access. |
 | `agent-memory sync show ID` | Inspect the current remote concept and return a review token bound to both copies. |
 | `agent-memory sync resolve ID --take local\|remote --reviewed TOKEN` | Apply the choice only if both copies still match the review and the remote matches the observed conflict. |
 
@@ -267,7 +271,8 @@ The CLI uses a temporary bare repository for each attempt. It fetches the curren
 2. Confirm disabled sessions skip memory, read-only sessions cannot publish or mutate, and delegated agents leave persistence to the task owner.
 3. Start two independent RDFLib PR tasks at the same revision. Have them publish different memories concurrently. Verify both from a linked local checkout, then verify a local correction from a fresh cloud task.
 4. Repeat with competing edits, a deletion racing an update and a failed push. Verify that conflicts and unsent changes are visible and deleted knowledge stays out of active memory.
-5. Give RDFLib and Prez different memories with the same ID in the shared repository. Sync an RDFLib edit and verify that Prez files are unchanged. Bootstrap each project and confirm that only its own project entry appears. Verify that an unlinked clone receives neither entry and that global memories stay off the remote.
+5. Interrupt an import, a push confirmation and a removal. Retry after a peer deletion. Verify that the deletion survives, that recovery status clears and that a rollback or replaced store stops sync.
+6. Give RDFLib and Prez different memories with the same ID in the shared repository. Sync an RDFLib edit and verify that Prez files are unchanged. Bootstrap each project and confirm that only its own project entry appears. Verify that an unlinked clone receives neither entry and that global memories stay off the remote.
 
 ## 13. Decisions and open questions
 

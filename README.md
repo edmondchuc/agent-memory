@@ -98,6 +98,12 @@ Run this from the source checkout after `uv sync --locked`. It uses two isolated
 )
 ```
 
+### Checkout identity and task scope
+
+The local registry checks the device and inode of the canonical Git common directory or registered non-Git root. Linked projects also record the identity of the local memory directory. This detects many cases where a path is reused. If the directory identity changes, use a fresh memory home or a different checkout path. Keep the old store intact. For a legacy registry without these fields, verify that the checkout and memory directory are the originals before confirming with `agent-memory project init`. This can reactivate its previous sync link.
+
+Set `AGENT_MEMORY_PROJECT` to the linked remote project key in cloud and scheduled tasks. A home with only one linked project can infer the key. Multiple keys require an explicit selection. Set up and inspect checkout associations outside the restricted task role.
+
 ### Configure a real task
 
 Use a dedicated empty repository or the existing memory bundle on `main`. Configure the environment's Git access for fetch and push. Keep credentials out of the remote URL. During setup, with the CLI installed and the target source checkout as the working directory, run the following with your own remote. For non-Git projects, register the root before linking.
@@ -113,9 +119,11 @@ For Codex Cloud, perform setup in a private task home before setting `AGENT_MEMO
 ### Refresh, recover and resolve conflicts
 
 - Run `agent-memory sync --if-linked` before discovery in read-write sessions. An unlinked project skips sync. Bootstrap itself is always local and read-only. There is no background polling.
-- Linked project mutations save locally and immediately try to publish. Manual edits are exchanged on the next sync. A failed push returns a nonzero exit status. Run `agent-memory sync status` to see pending IDs, known conflicts and the last confirmed revision without contacting the remote. Retry with `agent-memory sync`. Pending changes in a disposable workspace can be lost if the workspace disappears.
+- Linked project mutations save locally and immediately try to publish. Manual edits are exchanged on the next sync. A failed push returns a nonzero exit status. Run `agent-memory sync status` to see pending IDs, known conflicts and the last confirmed revision without contacting the remote. If `recovery_pending` is true, the previous exchange still needs confirmation even when the pending list is empty. Retry with `agent-memory sync`. Pending changes in a disposable workspace can be lost if the workspace disappears.
 - Independent edits merge automatically. A rejected push retries against the updated remote, up to three attempts in total. Deletion wins over a concurrent edit to an existing memory. The result lists those IDs in `deletions_won`. The losing edit is discarded.
 - When two versions differ, compare `agent-memory get --scope project ID` with `agent-memory sync show ID`. Both copies survive until resolution. Edit the local copy to combine them if needed, then review both copies again. Use the `reviewed` token from `sync show` in `agent-memory sync resolve ID --take local --reviewed TOKEN` to publish your copy or choose `--take remote` to accept the remote copy. If either version changes, sync and review again first.
+
+If Git history has been rolled back or a linked directory or its index is missing, sync stops to prevent accidental deletion. Restore the original directory and index or the expected remote history before retrying. If you need a new store, keep the previous one intact and set up a fresh home. Avoid editing files manually during sync. The CLI checks each file again before replacing or deleting it, but other editors do not share its locks.
 
 ## Development
 
@@ -129,9 +137,3 @@ uv run ty check
 The tests run the installed entry point against temporary stores and real Git repositories. For the remaining Codex acceptance checks, use a disposable project and an isolated store. Start a primary session without mentioning memory and check that bootstrap runs. Give a durable project correction. In an independent session in a linked worktree, request a task affected by the correction and verify that the agent applies it. Repeat in a separate clone and verify the correction is absent. Check the CLI calls in delegated, nested, background and resumed sessions separately from any inherited conversation text.
 
 See [SPEC.md](SPEC.md) for the storage profile, setup rule and acceptance criteria.
-
-### Checkout identity and task scope
-
-The local registry checks the device and inode of the canonical Git common directory or registered non-Git root. This detects many cases where a path is reused. If the directory identity changes, use a fresh memory home or a different checkout path. Keep the old store intact. For a legacy registry without these fields, verify that the checkout is the original one before confirming with `agent-memory project init`. This can reactivate its previous sync link.
-
-Set `AGENT_MEMORY_PROJECT` to the linked remote project key in cloud and scheduled tasks. A home with only one linked project can infer the key. Multiple keys require an explicit selection. Set up and inspect checkout associations outside the restricted task role.

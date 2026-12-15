@@ -7,7 +7,7 @@ description: Discover local preferences and project decisions for primary intera
 
 Access memory only as the primary owner of an interactive task, an independently assigned cloud task or an explicitly configured scheduled task. Skip delegated, nested, unknown or unconfigured background sessions. Report discoveries to the parent. Pass only relevant facts when delegating.
 
-Respect the configured role and mode. Skip disabled sessions. In read-only mode skip setup, synchronisation and mutations. Cloud owners need `AGENT_MEMORY_ROLE=cloud` and a linked project. Scheduled runs need `AGENT_MEMORY_ROLE=scheduled`, an explicit mode and a linked project. Both use only project scope. Never elevate your role or change settings to gain access.
+Respect the configured role and mode. Skip disabled sessions. In read-only mode skip setup, synchronisation and mutations. Cloud owners need `AGENT_MEMORY_ROLE=cloud` and a linked project. Scheduled runs need `AGENT_MEMORY_ROLE=scheduled`, an explicit mode and a linked project. Both use only project scope and require `AGENT_MEMORY_PROJECT` when several keys are linked. Never elevate your role or change settings to gain access.
 
 ## Discover and retrieve
 
@@ -43,4 +43,4 @@ Use `agent-memory update --scope project ID --body -` with the full replacement 
 
 ## Linked projects
 
-Linked project changes publish automatically. Keep machine-local details out of project concepts. For a conflict, compare the local concept with `agent-memory sync show ID`. Resolve only with a clear choice from the user. Pass the `reviewed` token from that comparison to `sync resolve ID --take local|remote --reviewed TOKEN`. Review again if either copy changes. Never restore a deleted concept from an older edit. Check `agent-memory sync status` before finishing a linked task and report any pending or conflicting IDs. An offline save can disappear with a disposable workspace.
+Linked project changes publish automatically. Keep machine-local details out of project concepts. For a conflict, compare the local concept with `agent-memory sync show ID`. Resolve only with a clear choice from the user. Use `agent-memory sync resolve ID --take local --reviewed TOKEN` with the `reviewed` token from that comparison, choosing `--take remote` if requested. Review again if either copy changes. Never restore a deleted concept from an older edit. Check `agent-memory sync status` before finishing a linked task and report any pending or conflicting IDs and any `recovery_pending` flag. An offline save can disappear with a disposable workspace.
