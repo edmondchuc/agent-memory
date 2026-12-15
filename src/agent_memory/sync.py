@@ -72,7 +72,7 @@ def link(store: Store, cwd: Path, key: str) -> None:
     store.registry.save()
 
 
-def review_token(local: str | None, remote: str) -> str | None:
+def review_token(local: str, remote: str) -> str | None:
     """Bind a decision to both copies, even if another worktree syncs."""
     return digest(f"{digest(local)}:{digest(remote)}")
 
@@ -113,7 +113,10 @@ class Sync:
             path = okf.concept_path(self.folder, name)
             local = read(path) if path.exists() else None
             return {
-                "reviewed": review_token(local, remote.notes[name]),
+                "reviewed": review_token(local, remote.notes[name])
+                if local is not None
+                else None,
+                "local": local,
                 "content": remote.notes[name],
             }
 
@@ -223,10 +226,10 @@ class Sync:
             if resolve not in conflicts or take not in ("local", "remote"):
                 raise StoreError("no matching conflict")
             if (
-                resolve not in remote.notes
+                resolve not in original
+                or resolve not in remote.notes
                 or digest(remote.notes[resolve]) != conflicts[resolve]
-                or reviewed
-                != review_token(original.get(resolve), remote.notes[resolve])
+                or reviewed != review_token(original[resolve], remote.notes[resolve])
             ):
                 raise StoreError(
                     "conflict changed, sync and review both copies before resolving"

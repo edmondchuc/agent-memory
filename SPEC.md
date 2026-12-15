@@ -262,7 +262,7 @@ Serialise exchanges per project. Release the shared home lock during Git operati
 | `agent-memory project link KEY` | Associate the current project and immediately exchange existing concepts. |
 | `agent-memory sync [--if-linked]` | Exchange local and remote changes. The flag skips unlinked projects. |
 | `agent-memory sync status` | Report pending IDs, interrupted exchanges (`recovery_pending`), known conflicts and the last confirmed revision without network access. |
-| `agent-memory sync show ID` | Inspect the current remote concept and return a review token bound to both copies. |
+| `agent-memory sync show ID` | Display the local and remote versions together. Return a review token bound to those exact copies only when both exist. |
 | `agent-memory sync resolve ID --take local\|remote --reviewed TOKEN` | Apply the choice only if both copies still match the review and the remote matches the observed conflict. |
 
 ### 12.4. Acceptance checks for project synchronisation

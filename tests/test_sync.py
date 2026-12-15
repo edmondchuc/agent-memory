@@ -174,10 +174,14 @@ def test_competing_updates_need_explicit_resolution(task, choice):
     change(local, "local changes", status=1)
     assert status(local)["conflicts"] == ["same"]
     assert "local changes" in get(local, "same")
-    assert "peer changes" in local("sync", "show", "same").stdout
+    comparison = local("sync", "show", "same").stdout
+    assert "peer changes" in comparison and "local changes" in comparison
 
     def token():
-        return json.loads(local("sync", "show", "same", "--json").stdout)["reviewed"]
+        comparison = json.loads(local("sync", "show", "same", "--json").stdout)
+        assert comparison["local"] == get(local, "same")
+        assert comparison["content"] == get(peer, "same")
+        return comparison["reviewed"]
 
     def resolve(reviewed, status=0):
         local(
@@ -579,3 +583,20 @@ def test_manual_edit_during_apply_survives(task, tmp_path, monkeypatch, operatio
         owner("sync", status=1)
         assert "manual edit" in get(owner, "same")
         assert "peer change" in get(peer, "same")
+
+
+def test_review_cannot_override_deleted_local_copy(task):
+    owner = task("owner")
+    save(owner, "same", "start")
+    peer = task("peer")
+    change(peer, "peer changes")
+    change(owner, "local changes", status=1)
+    folder = Path(json.loads(owner("project", "resolve", "--json").stdout)["path"])
+    (folder / "same.md").unlink()
+    comparison = json.loads(owner("sync", "show", "same", "--json").stdout)
+    assert comparison["local"] is None and comparison["reviewed"] is None
+    owner("sync", "resolve", "same", "--take", "remote", "--reviewed", "none", status=1)
+    assert not (folder / "same.md").exists()
+    owner("sync")
+    peer("sync")
+    assert "same.md" not in peer("list", "--scope", "project").stdout

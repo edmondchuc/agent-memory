@@ -84,7 +84,9 @@ def parser() -> argparse.ArgumentParser:
     )
     ops = exchange.add_subparsers(dest="operation")
     ops.add_parser("status", parents=[common], help="show pending local changes")
-    show = ops.add_parser("show", parents=[common], help="inspect a remote memory")
+    show = ops.add_parser(
+        "show", parents=[common], help="compare local and remote versions"
+    )
     show.add_argument("id")
     resolve = ops.add_parser(
         "resolve", parents=[common], help="resolve a reviewed conflict"
@@ -316,6 +318,14 @@ def emit(*parts: object, end: str = "\n", file=None) -> None:
 
 
 def display(data: dict) -> None:
+    if "reviewed" in data:
+        emit("Local copy")
+        emit(data["local"] if data["local"] is not None else "(missing)")
+        emit("Remote copy")
+        emit(data["content"])
+        if data["reviewed"]:
+            emit("reviewed:", data["reviewed"])
+        return
     for key, value in data.items():
         if key == "content":
             emit(value, end="")
