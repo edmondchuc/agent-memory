@@ -169,13 +169,17 @@ class Sync:
             raise StoreError("project link changed during sync")
         return registry, state
 
-    def _save(self) -> None:
-        # Patch just this link into the latest registry under the home lock.
+    def _checked_registry(self) -> Registry:
         registry, latest = self._load()
         if latest != self._expected:
             raise StoreError(
                 "sync state changed during exchange, review before retrying"
             )
+        return registry
+
+    def _save(self) -> None:
+        # Patch just this link into the latest registry under the home lock.
+        registry = self._checked_registry()
         registry.config["projects"][self.folder.name]["link"] = self.state
         registry.save()
         self._expected = deepcopy(self.state)
@@ -278,6 +282,7 @@ class Sync:
             self._save()
         remote.push(revision)
         with locked(self.home):
+            self._checked_registry()
             self._unchanged(original)
             return self._apply(original, plan, base, revision)
 

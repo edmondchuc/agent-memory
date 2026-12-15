@@ -658,3 +658,28 @@ def test_manual_link_edit_stops_exchange(task, tmp_path, monkeypatch):
     with pytest.raises(StoreError, match="sync state changed"):
         local.exchange()
     assert "preserve" in config.read_text()
+
+
+def test_unlinked_during_push_never_applies_peer_deletion(task, tmp_path, monkeypatch):
+    from agent_memory.files import StoreError
+    from agent_memory.remote import Remote
+
+    owner = task("owner")
+    save(owner, "same", "original")
+    peer = task("peer")
+    peer("remove", "same", "--scope", "project")
+    local = local_client(tmp_path)
+    config = local.store.registry.path
+    original = Remote.push
+
+    def unlink(self, revision):
+        original(self, revision)
+        data = json.loads(config.read_text())
+        del data["projects"][local.folder.name]["link"]
+        config.write_text(json.dumps(data))
+
+    monkeypatch.setattr(Remote, "push", unlink)
+    with pytest.raises(StoreError, match="link changed"):
+        local.exchange()
+    assert "original" in get(owner, "same")
+    assert not status(owner)["linked"]
