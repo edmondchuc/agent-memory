@@ -1,6 +1,6 @@
 # agent-memory — Technical specification
 
-**Status:** Draft v0.11 · 16 December 2026
+**Status:** Draft v0.12 · 16 December 2026
 
 A portable, local-first persistent memory system for coding agents, inspired by Claude Code auto memory. This is a living specification; proposals are not final decisions.
 
@@ -238,6 +238,8 @@ Explicitly link each participating checkout or cloud task to a portable project 
 
 The CLI imports and publishes concepts only for the linked project. Bootstrap never exposes the remote root or all-project index. Repository credentials can grant access to every project, so this layout assumes personal use. Revisit separate repositories if collaborators need different access rights.
 
+Use the Git authentication already configured in each local or cloud environment. The environment supplies read access to the private memory repository and write access when publishing. Agent-memory leaves credential management to Git. If access fails, report the failed operation and preserve any pending local changes.
+
 Only project concepts participate. Global memories stay local, even when a project is linked. Exclude machine-specific preferences, local paths, checkout IDs, configuration and sync state from publication. Rebuild managed index entries from the reconciled concepts and preserve user-authored notes.
 
 Refresh before discovery and before publishing a change. Keep network activity separate from the read-only `bootstrap` command. In read-write mode, attempt to publish each accepted change immediately without a review queue. Distinguish a local save from a confirmed push and surface pending changes before a cloud task ends.
@@ -265,7 +267,7 @@ When two agents write concurrently, retry independent changes against the new re
 | Memory management | Primary agents may record clear, durable knowledge proactively. Ask about uncertain candidates. Honour explicit requests to forget by deleting permanently. |
 | Claude native auto memory | Post-MVP: proposed replacement and migration; independent coexistence and native sync remain options. |
 | Session eligibility | The local MVP uses primary interactive sessions. Section 12 extends eligibility to independent task owners. Unknown roles always skip memory. |
-| Synchronisation | One private Git repository with a directory per project. Bidirectional sync is opt-in per project. Global memories stay local. Cloud authentication remains open. |
+| Synchronisation | One private Git repository with a directory per project. Bidirectional sync is opt-in per project. Global memories stay local. Git uses the environment's existing authentication. |
 | Antigravity | Post-MVP: hooks documented; role detection and lifecycle isolation unverified. |
 | Distribution | Local installation only on Linux and macOS. Defer licence selection and public package naming until publication. |
 
