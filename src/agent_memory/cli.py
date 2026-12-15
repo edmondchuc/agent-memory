@@ -218,7 +218,10 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
             project = store.registry.resolve(args.path or cwd, register=True)
             if not project:
                 raise StoreError("cannot register project")
-            return {"project": project.id, "path": str(store.provision(project))}
+            return {
+                "project": project.id,
+                "path": str(store.provision(project, confirm=True)),
+            }
         if project_only:
             sync.require_task_project(store, cwd, os.getenv("AGENT_MEMORY_PROJECT"))
         if command == "project link" or command.startswith("sync"):

@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from . import okf
 from .files import StoreError, read, write
 from .merge import Snapshot, digest, fingerprints, reconcile
-from .projects import Project
+from .projects import Project, identity
 from .remote import Rejected, Remote, location, project_key
 from .store import Store
 
@@ -59,9 +59,10 @@ def link(store: Store, cwd: Path, key: str) -> None:
         if existing["name"] != key:
             raise StoreError("project is already linked to a different remote ID")
         return
-    store.provision(project)
+    folder = store.provision(project)
     store.registry.config["projects"][project.id]["link"] = {
         "name": key,
+        "identity": identity(folder),
         "base": {},
         "conflicts": {},
         "revision": None,
@@ -133,14 +134,19 @@ class Sync:
         raise StoreError("sync retry limit reached")
 
     def _recover(self, original: Snapshot, remote: Remote) -> None:
+        exchange = self.state.pop("exchange", None)
         previous = self.state["revision"]
         if previous and (remote.index is None or not remote.contains(previous)):
             raise StoreError("remote history missing, refusing to replace local memory")
-        exchange = self.state.pop("exchange", None)
         if not exchange:
             return
+        fetched = exchange["fetched"]
+        if fetched and (remote.index is None or not remote.contains(fetched)):
+            raise StoreError("remote project history changed during recovery")
         base = self.state["base"]
         if remote.contains(exchange["revision"]):
+            if remote.index is None:
+                raise StoreError("missing remote project index during recovery")
             self.state.update(
                 revision=exchange["revision"], conflicts=exchange["conflicts"]
             )
@@ -153,17 +159,11 @@ class Sync:
                 current = digest(original.get(name))
                 # An unexpected third value could be a concurrent edit made
                 # before import. Don't treat it as an edit of the remote copy.
-                if (
-                    current not in (before.get(name), after.get(name))
-                    and name in remote.notes
+                value = before.get(name)
+                if current == after.get(name) or (
+                    current and not value and name not in remote.notes
                 ):
-                    value = before.get(name)
-                else:
-                    value = (
-                        before.get(name)
-                        if current == before.get(name)
-                        else after.get(name)
-                    )
+                    value = after.get(name)
                 if value is None:
                     base.pop(name, None)
                 else:
@@ -213,6 +213,7 @@ class Sync:
         revision = remote.prepare(plan.remote)
         self.state["exchange"] = {
             "revision": revision,
+            "fetched": remote.parent if remote.index is not None else None,
             "before": fingerprints(original),
             "after": fingerprints(plan.remote),
             "conflicts": plan.conflicts,

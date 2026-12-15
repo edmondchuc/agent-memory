@@ -12,6 +12,11 @@ from . import okf
 from .files import StoreError, check, read, write
 
 
+def identity(path: Path) -> list[int]:
+    info = path.stat()
+    return [info.st_dev, info.st_ino]
+
+
 @dataclass(frozen=True)
 class Project:
     kind: str
@@ -25,8 +30,7 @@ class Project:
         return f"{slug or 'project'}-{digest[:16]}"
 
     def identity(self) -> list[int]:
-        info = self.root.stat()
-        return [info.st_dev, info.st_ino]
+        return identity(self.root)
 
     def record(self) -> dict:
         return {"kind": self.kind, "root": str(self.root), "identity": self.identity()}
@@ -122,12 +126,20 @@ class Registry:
             validate_hashes(link.get(field))
         if "exchange" in link:
             exchange = link["exchange"]
-            if not isinstance(exchange, dict) or not revision(exchange.get("revision")):
+            if (
+                not isinstance(exchange, dict)
+                or not revision(exchange.get("revision"))
+                or "fetched" not in exchange
+                or (
+                    exchange["fetched"] is not None
+                    and not revision(exchange["fetched"])
+                )
+            ):
                 raise StoreError(f"invalid pending exchange: {key}")
             for field in ("before", "after", "conflicts", "observed"):
                 validate_hashes(exchange.get(field))
 
-    def check_store(self, key: str) -> None:
+    def check_store(self, key: str, *, confirm: bool = False) -> None:
         if "link" in self.config["projects"].get(key, {}):
             folder = self.projects_dir / key
             index = folder / "index.md"
@@ -138,6 +150,18 @@ class Registry:
                 )
 
             okf.managed(read(index))
+            link = self.config["projects"][key]["link"]
+            if "identity" not in link:
+                if not confirm:
+                    raise StoreError(
+                        "legacy linked store needs confirmation via project init"
+                    )
+                link["identity"] = identity(folder)
+                self.save()
+            elif link["identity"] != identity(folder):
+                raise StoreError(
+                    "linked project store replaced, restore the original directory"
+                )
 
     def save(self) -> None:
         write(self.path, json.dumps(self.config, indent=2, sort_keys=True) + "\n")

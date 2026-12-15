@@ -325,12 +325,17 @@ def test_cloud_access_is_bound_to_one_project(task, tmp_path, repo):
     assert not owner("bootstrap", "--cwd", other, **env).stdout
 
 
-def test_empty_replacement_store_cannot_delete_remote(task, remote):
+@pytest.mark.parametrize("copy_index", [True, False])
+def test_empty_replacement_store_cannot_delete_remote(task, remote, copy_index):
     owner = task("owner")
     save(owner, "known", "preserve")
     folder = Path(json.loads(owner("project", "resolve", "--json").stdout)["path"])
     folder.rename(folder.with_name("backup"))
     folder.mkdir()
+    if copy_index:
+        (folder / "index.md").write_text(
+            (folder.parents[1] / "global/index.md").read_text()
+        )
     for args in [("sync",), ("init",), ("reindex",), ("project", "init")]:
         owner(*args, status=1)
     save(owner, "extra", "blocked", status=1)
@@ -430,3 +435,59 @@ def test_new_conflict_deleted_during_push_retry(task, tmp_path, monkeypatch):
     assert raced and not (local.folder / "new.md").exists()
     assert "independent" in get(peer, "independent")
     assert not status(owner)["pending"]
+
+
+def test_interrupted_peer_deletion_then_stale_edit(task, tmp_path, monkeypatch, remote):
+    owner = task("owner")
+    save(owner, "same", "initial")
+    peer = task("peer")
+    peer("remove", "same", "--scope", "project")
+    local = local_client(tmp_path)
+    original = Path.unlink
+
+    def interrupt(path, *args, **kwargs):
+        if path == local.folder / "same.md":
+            raise OSError("stop before removal")
+        return original(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", interrupt)
+        with pytest.raises(OSError, match="stop before removal"):
+            local.exchange()
+    assert "deletion" in change(owner, "stale edit", status=1).stderr
+    assert "same.md" not in inspect(remote, "ls-tree", "-r", "--name-only", "main")
+
+
+def test_link_existing_handwritten_index(task):
+    owner = task("owner", link=False)
+    folder = Path(json.loads(owner("project", "init", "--json").stdout)["path"])
+    index = folder / "index.md"
+    index.write_text("Personal notes\n")
+    owner("project", "link", "rdflib")
+    owner("validate")
+    assert "Personal notes" in index.read_text()
+
+
+def test_interrupted_import_then_rollback(task, tmp_path, monkeypatch, remote):
+    from agent_memory.projects import Registry
+
+    owner = task("owner")
+    peer = task("peer")
+    first = status(owner)["revision"]
+    save(peer, "new", "from peer")
+    local = local_client(tmp_path)
+    original = Registry.save
+
+    def interrupt(registry):
+        if (local.folder / "new.md").exists():
+            raise OSError("interrupted")
+        original(registry)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Registry, "save", interrupt)
+        with pytest.raises(OSError, match="interrupted"):
+            local.exchange()
+    git(remote, "update-ref", "refs/heads/main", first)
+    owner("sync", status=1)
+    assert "from peer" in get(owner, "new")
+    assert inspect(remote, "rev-parse", "main").strip() == first

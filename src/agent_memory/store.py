@@ -66,15 +66,15 @@ class Store:
             if not path.exists() or (reindex and read(path) != text):
                 write(path, text)
 
-    def provision(self, project: Project) -> Path:
+    def provision(self, project: Project, *, confirm: bool = False) -> Path:
         self.require_init()
-        self.registry.check_store(project.id)
+        self.registry.check_store(project.id, confirm=confirm)
         folder = self.projects / project.id
         index = okf.index_text(folder, project.id, okf.listing(folder))
         parent = okf.index_text(self.projects, "Projects", self.project_lines(project))
         self.registry.remember(project)
         directory(folder)
-        if not (folder / "index.md").exists():
+        if not (folder / "index.md").exists() or read(folder / "index.md") != index:
             write(folder / "index.md", index)
         write(self.projects / "index.md", parent)
         return folder
