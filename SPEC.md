@@ -1,10 +1,10 @@
 # agent-memory — Technical specification
 
-**Status:** Draft v0.14 · 16 December 2026
+**Status:** Draft v0.15 · 17 December 2026
 
 A portable, local-first persistent memory system for coding agents, inspired by Claude Code auto memory. This is a living specification; proposals are not final decisions.
 
-Sections 1–11 cover the local core. Section 12 covers task ownership and opt-in Git synchronisation. Local tests exercise separate task stores against temporary Git remotes. Live Codex Cloud validation is pending.
+Sections 1–11 cover the local core. Sections 12.1–12.4 describe the current implementation. Section 12.5 describes the planned move to native Git reconciliation. Live Codex Cloud validation is pending.
 
 ## 1. Goals and scope
 
@@ -274,6 +274,31 @@ Serialise exchanges per project. Release the shared home lock during Git operati
 5. Interrupt an import, a push confirmation and a removal. Retry after a peer deletion. Verify that the deletion survives, that recovery status clears and that a rollback or replaced store stops sync.
 6. Give RDFLib and Prez different memories with the same ID in the shared repository. Sync an RDFLib edit and verify that Prez files are unchanged. Bootstrap each project and confirm that only its own project entry appears. Verify that an unlinked clone receives neither entry and that global memories stay off the remote.
 
+### 12.5. Planned redesign using native Git
+
+Keep `agent-memory sync` as the entry point. Use Git commits, branches and the working tree to track changes. Retire the per-file hash baselines, exchange journal and custom conflict resolution commands once the replacement passes the checks below. The current CLI still follows §12.3.
+
+#### Storage and ownership
+
+- Keep one private remote with one Markdown file per concept under `projects/<key>/`. Keep configuration, global memories and unlinked project stores outside the clone. Linking remains explicit.
+- Use a persistent memory clone shared by local sessions and linked source worktrees. Give each independent cloud task its own sparse clone for the selected project. Sparse checkout limits visible files. Repository credentials still grant access to the underlying history.
+- Use the checked-out concepts directly. Generate OKF indexes locally after changes and successful integration. Preserve handwritten index notes separately from generated entries. A fresh clone needs local index generation before discovery.
+- Avoid rewriting a shared timestamp line on every linked edit. In a two-clone trial, edits to separate body lines conflicted solely because both changed `generated.at`. Prefer the last Git commit affecting the file for linked edit times. Preserve existing provenance and keep §4's timestamp behaviour for local-only files.
+
+#### Normal operation and conflicts
+
+1. In read-write mode, refresh before discovery. Keep bootstrap local and read-only. Serialise Git operations on the shared clone without holding the home lock during network calls.
+2. Validate changes, stage only the intended project files and commit locally before integrating upstream changes. Report offline commits as pending. A push publishes all reachable commits, so stop if it would include pending work from another project.
+3. Fetch `origin/main`, check for rewritten history and rebase unpublished commits onto the fetched tip. Validate the resulting concepts and project boundaries before a normal push. Retry a rejected push against a fresh tip, with at most three attempts. Never force-push.
+4. Treat competing edits and delete/modify conflicts as requiring review when Git cannot merge them. Record the affected paths before aborting the automatic rebase. Preserve local commits and remote history. Report the conflict through `sync status` and omit unresolved concepts from discovery and retrieval, including after restart. An abort can restore a local copy that a peer has deleted.
+5. Resolve through native Git in the memory clone. A user or authorised agent can rerun the rebase, inspect the conflict, stage the chosen result and continue. Validate the result before publishing and clear the conflict notice after successful reconciliation.
+
+#### Migration and acceptance
+
+Keep the existing store recoverable during migration. Account for every unpublished change, incomplete exchange, unresolved conflict and handwritten index note before switching the active store. Coordinate removal of tracked indexes with old clients that regenerate them. Never infer a deletion from a missing checkout.
+
+Repeat §12.4 with real clones. Replace the automatic deletion-wins expectation with an explicit conflict for concurrent deletion and modification. Verify that independent additions and compatible edits merge, aborted rebases preserve both histories, forgotten concepts stay out of discovery, and offline commits survive a restart. Check that syncing one project cannot publish another project's pending commits.
+
 ## 13. Decisions and open questions
 
 | Decision | Status |
@@ -288,6 +313,7 @@ Serialise exchanges per project. Release the shared home lock during Git operati
 | Claude native auto memory | Post-MVP: proposed replacement and migration; independent coexistence and native sync remain options. |
 | Session eligibility | The local MVP uses primary interactive sessions. Section 12 extends eligibility to independent task owners. Unknown roles always skip memory. |
 | Synchronisation | One private Git repository with a directory per project. Bidirectional sync is opt-in per project. Global memories stay local. Git uses the environment's existing authentication. |
+| Reconciliation | Planned in §12.5. Persistent clones, local indexes and native Git conflict handling. |
 | Antigravity | Post-MVP: hooks documented; role detection and lifecycle isolation unverified. |
 | Distribution | Local installation only on Linux and macOS. Defer licence selection and public package naming until publication. |
 
