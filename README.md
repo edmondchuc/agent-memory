@@ -43,13 +43,14 @@ The default memory home is `~/.agents/agent-memory/`. Set `AGENT_MEMORY_HOME` in
 
 See the [integration guides](docs/integrations/README.md) for setup and verification. If your agent supports skills, install the [shared skill](skills/agent-memory/SKILL.md) using its normal mechanism. Otherwise, use the same workflow from the agent's instructions or call the CLI directly.
 
-To discover memories from a primary local session, run this command in the target project.
+In a primary local read-write session, run these commands in the target project. **For read-only inspection, skip the first command.** Sync can publish pending edits. It also fetches corrections and deletions even when you have no local changes to share.
 
 ```sh
+agent-memory sync --if-linked
 agent-memory bootstrap --cwd "$PWD" --role primary
 ```
 
-In read-write sessions, run `agent-memory sync --if-linked` before bootstrap if you want to exchange pending changes. Skip sync for read-only inspection. Bootstrap returns scoped listings or pointers. Read only the relevant concepts with `get`.
+If sync fails, report the failure and continue with local bootstrap. Treat the available memories as potentially stale. Bootstrap returns scoped listings or pointers. Read only the relevant concepts with `get`.
 
 The task owner handles retrieval and updates. Delegated or nested agents should skip memory access. Roles are caller declarations and a child can inherit earlier conversation context. Only use memories appropriate to share with the selected model.
 
@@ -166,4 +167,4 @@ uv run ty check
 
 The tests run the installed entry point against temporary stores and real Git repositories. Verify each integration in fresh sessions using its guide. The CLI test suite runs independently of any agent harness.
 
-See [SPEC.md](SPEC.md) for the storage profile, setup rule and acceptance criteria.
+See [SPEC.md](SPEC.md) for the storage profile, session workflow and acceptance criteria.
