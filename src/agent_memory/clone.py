@@ -202,6 +202,10 @@ class Clone(Git):
 
     def commit(self, *, initial: bool = False) -> None:
         """Leave foreign files and user-staged work untouched."""
+        if not initial and not self.folder.is_dir():
+            raise StoreError(
+                "missing linked project directory, restore it before syncing"
+            )
         okf.lines_for(okf.concepts(self.folder))
         if self.git("diff", "--cached", "--name-only", "-z"):
             raise StoreError("finish the staged changes in the memory clone first")
@@ -233,9 +237,27 @@ class Clone(Git):
                 )
         if self.ancestor(tip, "HEAD"):
             return
+        # Rebase stops at the first conflict. Later commits may contain
+        # stale copies of other concepts deleted or edited upstream.
+        incoming = paths(
+            self.git(
+                "log",
+                "--format=",
+                "--name-only",
+                "--no-renames",
+                "-z",
+                f"HEAD..{tip}",
+                "--",
+                self.prefix,
+            )
+        )
+        potential = self.pending() & {Path(name).stem for name in incoming}
         try:
             self.git(
                 "rebase",
+                "--merge",
+                "-Xno-renames",
+                "--reapply-cherry-picks",
                 "--no-autostash",
                 "--no-fork-point",
                 "--no-update-refs",
@@ -245,7 +267,7 @@ class Clone(Git):
             names = paths(self.git("diff", "--name-only", "-z", "--diff-filter=U"))
             if not names or not busy(self.path):
                 raise
-            ids = sorted(self.ids(names))
+            ids = sorted(self.ids(names) | potential | conflicts(self.path))
             write(
                 marker,
                 json.dumps({"upstream": tip, "ids": ids}) + "\n",

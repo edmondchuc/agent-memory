@@ -91,3 +91,51 @@ def test_foreign_commits_even_if_reverted_are_blocked(clones):
     with pytest.raises(StoreError):
         repo.publish()
     assert repo.git("rev-parse", "origin/main") == repo.git("rev-parse", "HEAD~2")
+
+
+def test_later_unreplayed_deletions_are_also_hidden(clones):
+    left = clones("left")
+    for name in ("a", "b"):
+        put(left, name, "initial")
+    left.publish()
+    right = clones("right")
+    for name in ("a", "b"):
+        put(right, name, "stale")
+        (left.folder / f"{name}.md").unlink()
+    left.commit()
+    left.publish()
+    with pytest.raises(StoreError, match="conflict"):
+        right.integrate(right.fetch())
+    assert conflicts(right.path) == {"a", "b"}
+
+
+def test_patch_id_whitespace_collision_does_not_discard_changes(clones):
+    left = clones("left")
+    put(left, "a", "initial")
+    left.publish()
+    right = clones("right")
+    put(left, "a", "a b")
+    left.publish()
+    put(right, "a", "ab")
+    with pytest.raises(StoreError, match="conflict"):
+        right.integrate(right.fetch())
+    assert okf.concepts(right.folder)["a"] == note("ab")
+
+
+def test_git_cannot_relocate_edits_across_projects(clones):
+    left = clones("left")
+    put(left, "a", "initial")
+    left.publish()
+    right = clones("right")
+    put(right, "a", "local")
+    (left.folder / "a.md").unlink()
+    left.commit()
+    left.publish()
+    other = clones("other", "two")
+    put(other, "b", "initial")
+    other.publish()
+    with pytest.raises(StoreError, match="conflict"):
+        right.integrate(right.fetch())
+    assert conflicts(right.path) == {"a"}
+    assert not (right.path / "projects/two").exists()
+    assert not right.dirty()
