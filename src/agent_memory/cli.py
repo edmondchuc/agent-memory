@@ -122,17 +122,34 @@ def parser() -> argparse.ArgumentParser:
     return cli
 
 
+def resolve_home(home: Path, *, warn_permissions: bool) -> Path:
+    try:
+        home = home.expanduser()
+    except RuntimeError as exc:
+        raise StoreError(f"cannot expand memory home: {home}") from exc
+    # Allow platform aliases such as macOS /tmp above the storage root.
+    home = home.absolute()
+    home = home.parent.resolve() / home.name
+    if warn_permissions and home.is_dir() and home.stat().st_mode & 0o077:
+        print(
+            "warning: store permissions allow group or other access, use a private directory",
+            file=sys.stderr,
+        )
+    return home
+
+
 def diagnostics(home: Path) -> dict:
-    info = {
+    try:
+        home = resolve_home(home, warn_permissions=True)
+        errors = Store(home).validate()
+    except (OSError, ValueError) as exc:
+        errors = [str(exc)]
+    return {
         "home": str(home),
         "python": sys.version.split()[0],
         "git": shutil.which("git"),
+        "errors": errors,
     }
-    try:
-        info["errors"] = Store(home).validate()
-    except (OSError, ValueError) as exc:
-        info["errors"] = [str(exc)]
-    return info
 
 
 def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
@@ -168,13 +185,9 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
         or getattr(args, "scope", None) == "global"
     ):
         raise StoreError("only linked project memory is available")
-    if command in ("init", "doctor") and home.is_dir() and home.stat().st_mode & 0o077:
-        print(
-            "warning: store permissions allow group or other access, use a private directory",
-            file=sys.stderr,
-        )
     if command == "doctor":
         return {**diagnostics(home), "mode": mode}
+    home = resolve_home(home, warn_permissions=command == "init")
     if command == "project resolve":
         registry = Registry(home)
         project = registry.resolve(args.path or cwd)
@@ -394,9 +407,7 @@ def main() -> int:
     as_json = getattr(args, "json", False)
     try:
         default = os.getenv("AGENT_MEMORY_HOME") or "~/.agents/agent-memory"
-        home = getattr(args, "home", Path(default)).expanduser().absolute()
-        # Allow platform aliases such as macOS /tmp above the storage root.
-        home = home.parent.resolve() / home.name
+        home = getattr(args, "home", Path(default))
         cwd = getattr(args, "cwd", Path.cwd())
         data = run(args, home, cwd, command)
     except (OSError, ValueError) as exc:

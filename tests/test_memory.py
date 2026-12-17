@@ -225,6 +225,20 @@ def test_doctor_works_without_git_or_a_user_home(cli, tmp_path):
     assert not missing.exists()
 
 
+def test_unresolvable_memory_home(cli, tmp_path):
+    invalid = "~agent-memory-missing-user-" + "x" * 80 + "/store"
+    env = {"AGENT_MEMORY_HOME": invalid}
+    result = cli("doctor", "--json", status=1, **env)
+    info = json.loads(result.stdout)
+    assert set(info) == {"home", "python", "git", "mode", "errors"}
+    assert info["home"] == invalid
+    assert info["errors"]
+    result = cli("bootstrap", "--role", "primary", "--json", **env)
+    assert json.loads(result.stdout) == {} and "warning" in result.stderr
+    cli("init", status=1, **env)
+    assert not list(tmp_path.iterdir())
+
+
 def test_diagnostics_does_not_probe_user_settings(cli, home, tmp_path, monkeypatch):
     import os
     from pathlib import Path
