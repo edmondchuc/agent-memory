@@ -3,6 +3,7 @@ import stat
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from conftest import init_project
 
 
 def snapshot(home):
@@ -18,9 +19,8 @@ def test_read_only_first_run(cli, home):
 
 
 def test_init_and_edit(cli, home, add):
-    cli("init")
+    folder = init_project(cli)
     bundle = home / "memory"
-    scope = bundle / "global"
     assert stat.S_IMODE(home.stat().st_mode) == 0o700
     assert 'okf_version: "0.3"' in (bundle / "index.md").read_text()
     add()
@@ -28,7 +28,7 @@ def test_init_and_edit(cli, home, add):
     cli("init")
     add(status=1)
     assert snapshot(home) == before
-    path = scope / "style.md"
+    path = folder / "style.md"
     path.write_text(
         path.read_text().replace(
             "type: feedback",
@@ -37,34 +37,32 @@ def test_init_and_edit(cli, home, add):
     )
     cli(
         "update",
-        "--scope",
-        "global",
         "style",
         "--body",
         "-",
         stdin="Revised\n\nParagraph\n",
     )
-    text = cli("get", "--scope", "global", "style").stdout
+    text = cli("get", "style").stdout
     assert "Revised\n\nParagraph" in text and "x-owner: Alice # custom" in text
     assert "tags: [one, two]" in text
     assert "Private details" not in text
     cli("validate")
-    cli("remove", "--scope", "global", "style")
+    cli("remove", "style")
     cli("reindex")
     assert not path.exists()
-    assert "style" not in (scope / "index.md").read_text()
+    assert "style" not in (folder / "index.md").read_text()
     assert all(b"Revised" not in data for data in snapshot(home).values())
 
 
 def test_reindex_preserves_edits(cli, home, add):
-    cli("init")
+    folder = init_project(cli)
     add()
     bundle = home / "memory"
     root = bundle / "index.md"
     root.write_text(
         root.read_text().replace("okf_version:", "title: My notes\nokf_version:")
     )
-    index = bundle / "global/index.md"
+    index = folder / "index.md"
     index.write_text(
         index.read_text().replace("Code style", "Edited") + "Custom notes\n"
     )
@@ -82,20 +80,19 @@ def test_reindex_preserves_edits(cli, home, add):
     "memory_id", ["../outside", "index", "log", "/absolute", "foo.md", ".", "a/b"]
 )
 def test_reject_unsafe_names(memory_id, cli, add, home):
-    cli("init")
+    init_project(cli)
     before = snapshot(home)
     add(memory_id, status=1)
     assert snapshot(home) == before
 
 
 def test_symlinks_and_bad_links(cli, home, add, tmp_path):
-    cli("init")
+    folder = init_project(cli)
     outside = tmp_path / "outside"
     outside.write_text("private")
-    scope = home / "memory/global"
-    link = scope / "style.md"
+    link = folder / "style.md"
     link.symlink_to(outside)
-    cli("get", "style", "--scope", "global", status=1)
+    cli("get", "style", status=1)
     cli("validate", status=1)
     add(status=1)
     assert outside.read_text() == "private"
@@ -104,8 +101,8 @@ def test_symlinks_and_bad_links(cli, home, add, tmp_path):
     with link.open("a") as file:
         file.write("[no](%2e%2e/../outside)\n")
     assert "unsafe link" in cli("validate", status=1).stderr
-    scope.rename(home / "old")
-    scope.symlink_to(tmp_path)
+    folder.rename(home / "old")
+    folder.symlink_to(tmp_path)
     add(status=1)
     assert "private" not in cli("bootstrap", "--role", "primary").stdout
     assert not (tmp_path / "style.md").exists()
@@ -116,33 +113,33 @@ def test_symlinks_and_bad_links(cli, home, add, tmp_path):
     ["no frontmatter", "---\ntype: [\n---\nabc", "---\ntype: a\ntype: b\n---\ntext"],
 )
 def test_invalid_concept_preserved(cli, home, add, broken):
-    cli("init")
+    folder = init_project(cli)
     add()
-    (home / "memory/global/style.md").write_text(broken)
+    (folder / "style.md").write_text(broken)
     before = snapshot(home)
     cli("validate", status=1)
     cli("reindex", status=1)
-    cli("update", "style", "--scope", "global", "--body", "new", status=1)
+    cli("update", "style", "--body", "new", status=1)
     assert snapshot(home) == before
 
 
 def test_roles_and_bounded_output(cli, home, add):
-    cli("init")
+    folder = init_project(cli)
     add()
     for role in ["subagent", "nested", "background", "unknown", "fork"]:
         assert cli("bootstrap", "--role", role).stdout == ""
     assert cli("bootstrap").stdout == ""
-    cli("update", "--scope", "global", "style", "--description", "x" * 4096)
+    cli("update", "style", "--description", "x" * 4096)
     before = snapshot(home)
     result = json.loads(cli("--json", "bootstrap", "--role", "primary").stdout)
-    assert result["global"]["index"] == str(home / "memory/global/index.md")
-    assert result["global"]["count"] == 1 and "entries" not in result["global"]
+    assert result["project"]["index"] == str(folder / "index.md")
+    assert result["project"]["count"] == 1 and "entries" not in result["project"]
     assert snapshot(home) == before
 
 
 def test_missing_registry(cli, home, add, repo):
     cli("init")
-    add(scope="project", cwd=repo)
+    add(cwd=repo)
     (home / "config.json").unlink()
     before = snapshot(home)
     cli("init", status=1)
@@ -153,18 +150,18 @@ def test_missing_registry(cli, home, add, repo):
 def test_concurrent_initialisation_and_writes(cli, add, repo):
     with ThreadPoolExecutor(max_workers=6) as pool:
         list(pool.map(lambda _: cli("init"), range(8)))
-        list(pool.map(lambda i: add(f"note-{i}", "project", cwd=repo), range(10)))
+        list(pool.map(lambda i: add(f"note-{i}", cwd=repo), range(10)))
     cli("validate")
-    assert len(cli("list", "--scope", "project", cwd=repo).stdout.splitlines()) == 10
+    assert len(cli("list", cwd=repo).stdout.splitlines()) == 10
 
 
 def test_broken_index_does_not_destroy_concept(home, cli, add):
-    cli("init")
+    folder = init_project(cli)
     add()
-    index = home / "memory/global/index.md"
+    index = folder / "index.md"
     index.write_text(index.read_text().split("<!-- agent-memory:end -->")[0])
     before = snapshot(home)
-    cli("remove", "--scope", "global", "style", status=1)
+    cli("remove", "style", status=1)
     cli("reindex", status=1)
     assert "warning" in cli("bootstrap", "--role", "primary").stderr
     assert snapshot(home) == before
@@ -186,7 +183,7 @@ def test_failed_replace_does_not_truncate(tmp_path, monkeypatch):
 
 
 def test_invalid_registry_fails_closed(cli, home, add):
-    cli("init")
+    init_project(cli)
     add()
     (home / "config.json").write_text('{"projects": []}')
     before = snapshot(home)
@@ -287,12 +284,10 @@ def test_provenance_and_substantive_updates(cli, home):
 
     from agent_memory.okf import parse
 
-    cli("init")
+    folder = init_project(cli)
     cli(
         "add",
         "why",
-        "--scope",
-        "global",
         "--type",
         "feedback",
         "--title",
@@ -304,11 +299,11 @@ def test_provenance_and_substantive_updates(cli, home):
         "--source",
         "User correction",
     )
-    path = home / "memory/global/why.md"
+    path = folder / "why.md"
     text = path.read_text()
     first = parse(text)[0]["generated"]["at"]
     assert first.endswith("Z") and datetime.fromisoformat(first).tzinfo
-    cmd = ("update", "why", "--scope", "global")
+    cmd = ("update", "why")
     cli(*cmd, "--source", "User correction", "--body", "Keep this")
     assert path.read_text() == text
     cli(*cmd, "--source", "https://example.org/review", "--title", "New")
@@ -325,9 +320,9 @@ def test_provenance_and_substantive_updates(cli, home):
 
 @pytest.mark.parametrize("value", ["!!bool maybe", "!!omap [{a: b}, {a: c}]"])
 def test_invalid_tagged_scalar_returns_json(cli, home, add, value):
-    cli("init")
+    folder = init_project(cli)
     add()
-    path = home / "memory/global/style.md"
+    path = folder / "style.md"
     path.write_text(
         path.read_text().replace("type: feedback", f"type: feedback\nflag: {value}")
     )
@@ -336,12 +331,12 @@ def test_invalid_tagged_scalar_returns_json(cli, home, add, value):
 
 
 def test_control_characters_escaped_in_human_output(cli, add):
-    cli("init")
+    init_project(cli)
     add()
-    cli("update", "style", "--scope", "global", "--body", "hello\x1b[0m")
-    result = cli("get", "style", "--scope", "global")
+    cli("update", "style", "--body", "hello\x1b[0m")
+    result = cli("get", "style")
     assert "\x1b" not in result.stdout
-    result = cli("get", "style", "--scope", "global", "--json")
+    result = cli("get", "style", "--json")
     assert "hello\x1b[0m" in json.loads(result.stdout)["content"]
 
 
@@ -356,9 +351,96 @@ def test_changed_index_is_not_overwritten(cli, home):
     from agent_memory import okf
     from agent_memory.files import StoreError
 
-    cli("init")
-    update = okf.index_update(home / "memory/global", "global", ["New entry"])
+    folder = init_project(cli)
+    update = okf.index_update(folder, folder.name, ["New entry"])
     update.path.write_text("Handwritten note")
     with pytest.raises(StoreError, match="file changed"):
         update.save()
     assert update.path.read_text() == "Handwritten note"
+
+
+def test_no_project_no_memory(cli, home, add):
+    cli("init")
+    bundle = home / "memory"
+    assert not (bundle / "global").exists()
+    assert "global" not in (bundle / "index.md").read_text()
+    before = snapshot(home)
+    assert json.loads(cli("bootstrap", "--role", "primary", "--json").stdout) == {}
+    for args in (
+        ("list",),
+        ("audit",),
+        ("get", "style"),
+        ("remove", "style"),
+        ("update", "style", "--body", "new"),
+    ):
+        assert "unregistered project" in cli(*args, status=1).stderr
+    assert "unregistered project" in add(status=1).stderr
+    assert snapshot(home) == before
+
+
+def test_old_global_commands_cannot_target_current_project(cli, add, home):
+    init_project(cli)
+    add()
+    assert "Private details" in cli("get", "--scope", "project", "style").stdout
+    before = snapshot(home)
+    for args in (
+        ("list",),
+        ("audit",),
+        ("get", "style"),
+        ("remove", "style"),
+        ("update", "style", "--body", "personal"),
+        (
+            "add",
+            "secret",
+            "--type",
+            "user",
+            "--title",
+            "Personal",
+            "--description",
+            "Mine",
+            "--body",
+            "private",
+        ),
+    ):
+        assert "--scope" in cli(*args, "--scope", "global", status=2).stderr
+    assert snapshot(home) == before
+
+
+def test_upgrade_ignores_and_preserves_retired_global_files(cli, home, add):
+    folder = init_project(cli)
+    add()
+    bundle = home / "memory"
+    root = bundle / "index.md"
+    root.write_text(
+        root.read_text().replace(
+            "- [Projects]", "- [Global](global/index.md)\n- [Projects]"
+        )
+        + "Keep these handwritten notes.\n"
+    )
+    old = bundle / "global"
+    old.mkdir()
+    (old / "index.md").write_text(
+        "# global\n<!-- agent-memory:start -->\n- [Personal](style.md) — local only\n<!-- agent-memory:end -->\n"
+    )
+    (old / "style.md").write_text(
+        (folder / "style.md").read_text().replace("Private details", "Personal")
+    )
+    (old / "broken.md").write_bytes(b"\\xff")
+    legacy = snapshot(old)
+    before = snapshot(home)
+    data = json.loads(cli("bootstrap", "--role", "primary", "--json").stdout)
+    assert set(data) == {"project"}
+    assert "Personal" not in data["project"]["entries"]
+    assert "Private details" in cli("get", "style").stdout
+    assert snapshot(home) == before
+    cli("init")
+    assert "global/index.md" not in root.read_text()
+    assert "Keep these handwritten notes." in root.read_text()
+    assert snapshot(old) == legacy
+    upgraded = snapshot(home)
+    cli("doctor")
+    cli("validate")
+    cli("init")
+    cli("reindex")
+    assert snapshot(home) == upgraded
+    assert "Personal" not in cli("audit", "--json").stdout

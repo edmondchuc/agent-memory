@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import subprocess
@@ -40,14 +41,17 @@ def cli(tmp_path, home):
     return invoke
 
 
+def init_project(cli):
+    cli("init")
+    return Path(json.loads(cli("project", "init", "--json").stdout)["path"])
+
+
 @pytest.fixture
 def add(cli):
-    def create(name="style", scope="global", **kwargs):
+    def create(name="style", **kwargs):
         return cli(
             "add",
             name,
-            "--scope",
-            scope,
             "--type",
             "feedback",
             "--title",

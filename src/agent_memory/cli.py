@@ -43,7 +43,7 @@ def parser() -> argparse.ArgumentParser:
     cli = argparse.ArgumentParser(
         prog="agent-memory",
         parents=[common],
-        description="Local, scoped Markdown memories",
+        description="Project memories in local Markdown files",
     )
     commands = cli.add_subparsers(dest="command", required=True)
     for command, description in [
@@ -88,7 +88,7 @@ def parser() -> argparse.ArgumentParser:
     ops = exchange.add_subparsers(dest="operation")
     ops.add_parser("status", parents=[common], help="show pending local changes")
     bootstrap = commands.add_parser(
-        "bootstrap", parents=[common], help="discover scoped indexes"
+        "bootstrap", parents=[common], help="discover current project memories"
     )
     bootstrap.add_argument("--role", help="primary, cloud or scheduled task owner")
     bootstrap.add_argument(
@@ -96,9 +96,10 @@ def parser() -> argparse.ArgumentParser:
     )
     for command in ("list", "audit", "get", "add", "update", "remove"):
         child = commands.add_parser(
-            command, parents=[common], help=f"{command} scoped memories"
+            command, parents=[common], help=f"{command} project memories"
         )
-        child.add_argument("--scope", required=True, choices=("global", "project"))
+        # Accept existing project scripts without redirecting old global writes.
+        child.add_argument("--scope", choices=("project",), help=argparse.SUPPRESS)
         if command == "list":
             child.add_argument("--limit", type=int)
             child.add_argument("--offset", type=int, default=0)
@@ -167,21 +168,17 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
         raise StoreError("memory access disabled for this session")
     if mode == "read-only" and command in WRITES:
         raise StoreError("memory is read-only")
-    project_only = role in ("cloud", "scheduled")
-    if project_only and (
-        command
-        in (
-            "doctor",
-            "validate",
-            "reindex",
-            "init",
-            "project init",
-            "project resolve",
-            "project link",
-            "remote add",
-            "remote migrate",
-        )
-        or getattr(args, "scope", None) == "global"
+    requires_link = role in ("cloud", "scheduled")
+    if requires_link and command in (
+        "doctor",
+        "validate",
+        "reindex",
+        "init",
+        "project init",
+        "project resolve",
+        "project link",
+        "remote add",
+        "remote migrate",
     ):
         raise StoreError("only linked project memory is available")
     if command == "doctor":
@@ -234,7 +231,7 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
                 "project": project.id,
                 "path": str(store.provision(project, confirm=True)),
             }
-        if project_only:
+        if requires_link:
             sync.require_task_project(store, cwd, os.getenv("AGENT_MEMORY_PROJECT"))
         if command == "project link" or command.startswith("sync"):
             if command == "project link":
@@ -252,40 +249,37 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
                     return client.status()
             return client.exchange()
         if command in ("bootstrap", "audit", "get", "list"):
-            project = None
-            if getattr(args, "scope", "project") == "project":
-                try:
-                    project = store.registry.resolve(cwd)
-                except OSError, ValueError:
-                    if command != "bootstrap":
-                        raise
-            hidden = set()
-            if project and store.registry.native(project.id):
-                store.registry.check_store(project.id)
+            store.require_init()
+            project = store.registry.resolve(cwd)
+            if command == "bootstrap" and (
+                project is None or project.id not in store.registry.projects
+            ):
+                return {}
+            if project is None:
+                raise StoreError("unregistered project, run agent-memory project init")
+            store.registry.check_store(project.id)
+            folder = store.registry.folder(project.id)
+            if store.registry.native(project.id):
                 project_lock.enter_context(locked(store.registry.checkout(project.id)))
-            if project and command != "bootstrap":
-                hidden = store.registry.hidden(project.id)
+            hidden = store.registry.hidden(project.id)
         if command in ("bootstrap", "audit"):
             size = getattr(args, "budget", None) or discovery.budget(
                 os.getenv("AGENT_MEMORY_BUDGET", "4096")
             )
             if command == "audit":
-                folder, _ = store.scope(args.scope, cwd)
-                client = sync.client(store, cwd) if args.scope == "project" else None
+                client = sync.client(store, cwd)
                 return discovery.audit(
                     folder,
-                    args.scope,
                     mode,
                     size,
                     hidden=hidden,
                     repo=client.repo if client else None,
                 )
-            result, warnings = store.discover(cwd, project_only=project_only)
-            for warning in warnings:
+            if hidden:
+                warning = "unresolved memories omitted: " + ", ".join(sorted(hidden))
                 print(terminal(f"warning: {warning}"), file=sys.stderr)
-            return discovery.bounded(result, size)
+            return discovery.bounded(store.preview(folder, hidden), size)
         if command in ("get", "list"):
-            folder, _ = store.scope(args.scope, cwd)
             if command == "list":
                 if args.offset < 0 or (args.limit is not None and args.limit < 1):
                     raise StoreError(
@@ -301,10 +295,10 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
             path = okf.concept_path(folder, args.id)
             text = read(path)
             okf.parse(text)
-            if project and store.registry.native(project.id):
+            if store.registry.native(project.id):
                 okf.check_markers(text)
             return {"content": text}
-        client = sync.client(store, cwd) if args.scope == "project" else None
+        client = sync.client(store, cwd)
         if client:
             # Serialise the local change with its publication. Always drop
             # the home lock before waiting for an in-progress exchange.
@@ -328,7 +322,6 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
         }
         path = store.mutate(
             command,
-            args.scope,
             cwd,
             args.id,
             fields,

@@ -29,8 +29,8 @@ def binding(store: Store, project: Project) -> dict | None:
 
 
 def require_task_project(store: Store, cwd: Path, selected: str | None) -> None:
-    _, project = store.scope("project", cwd)
-    state = binding(store, project) if project else None
+    _, project = store.project(cwd)
+    state = binding(store, project)
     if state is None:
         raise StoreError("cloud or scheduled task requires a linked project")
     if selected is None:
@@ -99,9 +99,7 @@ def link(home: Path, cwd: Path, key: str) -> None:
         url = store.registry.config.get("remote")
         if not url:
             raise StoreError("configure the memory remote first")
-        folder, project = store.scope("project", cwd)
-        if not project:
-            raise StoreError("no project to link")
+        folder, project = store.project(cwd)
         existing = binding(store, project)
         if existing:
             if existing["name"] != key:

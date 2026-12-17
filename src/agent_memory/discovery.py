@@ -24,31 +24,23 @@ def json_line(data: dict) -> bytes:
     )
 
 
-def bounded(scopes: dict, size: int) -> dict:
-    """Keep pointers for both scopes first, then prefer complete project listings."""
+def bounded(preview: dict[str, str], size: int) -> dict:
+    """Prefer a full project listing, then a count with a hint and index path."""
 
-    def fits(data: dict) -> bool:
-        return len(json_line(data)) <= size
+    def fits(value: dict) -> bool:
+        return len(json_line({"project": value})) <= size
 
-    result: dict = {}
-    # Reserve both counts before upgrading either scope to a hint or index.
-    for scope in ("project", "global"):
-        if scope in scopes:
-            count = {"count": len(scopes[scope]["entries"].splitlines())}
-            if fits({**result, scope: count}):
-                result[scope] = count
-    for scope, value in result.items():
-        hint = {"hint": f"agent-memory list --scope {scope} --limit 10"}
-        if fits({**result, scope: value | hint}):
-            value.update(hint)
-    for scope, value in result.items():
-        if fits({**result, scope: scopes[scope]}):
-            result[scope] = scopes[scope]
-        elif "index" in scopes[scope]:
-            pointer = {"index": scopes[scope]["index"]}
-            if fits({**result, scope: value | pointer}):
-                value.update(pointer)
-    return result
+    if fits(preview):
+        return {"project": preview}
+    summary = {"count": len(preview["entries"].splitlines())}
+    if not fits(summary):
+        return {}
+    hint = {"hint": "agent-memory list --limit 10"}
+    if fits(summary | hint):
+        summary.update(hint)
+    if "index" in preview and fits(summary | {"index": preview["index"]}):
+        summary["index"] = preview["index"]
+    return {"project": summary}
 
 
 def stale(value: object) -> bool | None:
@@ -65,7 +57,6 @@ def stale(value: object) -> bool | None:
 
 def audit(
     folder: Path,
-    scope: str,
     mode: str,
     size: int,
     *,
@@ -100,7 +91,7 @@ def audit(
         )
         similar[" ".join(body.split())].append(name)
     return {
-        "scope": scope,
+        "scope": "project",
         "mode": mode,
         "index": None if hidden else str(folder / "index.md"),
         "index_bytes": index_bytes,

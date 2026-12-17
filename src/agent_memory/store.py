@@ -8,14 +8,13 @@ from . import okf
 from .files import StoreError, check, directory, read, remove, write
 from .projects import Project, Registry
 
-SCOPES = ["- [Global](global/index.md)", "- [Projects](projects/index.md)"]
+PROJECTS_LINK = "- [Projects](projects/index.md)"
 
 
 class Store:
     def __init__(self, home: Path):
         self.registry = Registry(home)
         self.bundle = home / "memory"
-        self.global_dir = self.bundle / "global"
         self.projects = self.bundle / "projects"
 
     def require_init(self) -> None:
@@ -36,15 +35,12 @@ class Store:
             self.registry.check_store(key)
         result = {
             self.bundle: okf.index_update(
-                self.bundle, "Agent memory", SCOPES, root=True
+                self.bundle, "Agent memory", [PROJECTS_LINK], root=True
             ),
             self.projects: okf.index_update(
                 self.projects, "Projects", self.project_lines()
             ),
         }
-        result[self.global_dir] = okf.index_update(
-            self.global_dir, "global", okf.listing(self.global_dir)
-        )
         for key in self.registry.projects:
             folder = self.registry.folder(key)
             result[folder] = okf.index_update(
@@ -71,7 +67,8 @@ class Store:
             self.registry.save()
         for folder, update in plans.items():
             directory(folder)
-            if reindex or update.previous is None:
+            # Refresh the generated root links on upgrade from 0.1.0.
+            if folder == self.bundle or reindex or update.previous is None:
                 update.save()
 
     def provision(self, project: Project, *, confirm: bool = False) -> Path:
@@ -92,10 +89,8 @@ class Store:
         parent.save()
         return folder
 
-    def scope(self, scope: str, cwd: Path) -> tuple[Path, Project | None]:
+    def project(self, cwd: Path) -> tuple[Path, Project]:
         self.require_init()
-        if scope == "global":
-            return self.global_dir, None
         project = self.registry.resolve(cwd)
         if project is None:
             raise StoreError("unregistered project, run agent-memory project init")
@@ -105,16 +100,15 @@ class Store:
     def mutate(
         self,
         action: str,
-        scope: str,
         cwd: Path,
         name: str,
         fields: dict[str, str],
         body: str | None,
         origins: list[str],
     ) -> Path:
-        folder, project = self.scope(scope, cwd)
-        linked = project is not None and self.registry.native(project.id)
-        if project and self.registry.hidden(project.id):
+        folder, project = self.project(cwd)
+        linked = self.registry.native(project.id)
+        if self.registry.hidden(project.id):
             raise StoreError(
                 "resolve outstanding memory conflicts with Git before editing"
             )
@@ -142,9 +136,7 @@ class Store:
         else:
             raise StoreError(f"unknown mutation: {action}")
         lines = okf.listing(folder, change=(name, content))
-        if project and (
-            project.id not in self.registry.projects or not folder.exists()
-        ):
+        if project.id not in self.registry.projects or not folder.exists():
             self.provision(project)
         index = okf.index_update(folder, folder.name, lines)
         if content is None:
@@ -171,33 +163,6 @@ class Store:
             result["index"] = str(path)
         return result
 
-    def discover(
-        self, cwd: Path, *, project_only: bool = False
-    ) -> tuple[dict, list[str]]:
-        self.require_init()
-        result = {}
-        warnings = []
-        try:
-            if not project_only:
-                result["global"] = self.preview(self.global_dir)
-        except (OSError, ValueError) as exc:
-            warnings.append(str(exc))
-        try:
-            project = self.registry.resolve(cwd)
-            if project and project.id in self.registry.projects:
-                self.registry.check_store(project.id)
-                hidden = self.registry.hidden(project.id)
-                if hidden:
-                    warnings.append(
-                        "unresolved memories omitted: " + ", ".join(sorted(hidden))
-                    )
-                result["project"] = self.preview(
-                    self.registry.folder(project.id), hidden
-                )
-        except (OSError, ValueError) as exc:
-            warnings.append(str(exc))
-        return result, warnings
-
     def validate(self) -> list[str]:
         self.require_init()
         errors = []
@@ -209,7 +174,9 @@ class Store:
             path = folder / "index.md"
             if update.previous != update.text:
                 errors.append(f"missing or stale index: {path}")
-        allowed = set(expected)
+        # Existing global directories are retired. Never scan their contents.
+        retired = self.bundle / "global"
+        allowed = {*expected, retired}
         for key in self.registry.projects:
             if self.registry.native(key):
                 allowed.update((self.projects / key, self.registry.checkout(key)))
@@ -232,6 +199,8 @@ class Store:
                         self.bundle
                     ):
                         errors.append(f"unsafe link in {path}: {link}")
+                        continue
+                    if candidate.is_relative_to(retired):
                         continue
                     check(candidate)
                     if not candidate.exists():

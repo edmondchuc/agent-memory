@@ -138,5 +138,5 @@ def test_legacy_conflicts_block_migration_and_discovery(cli, home, tmp_path, rep
     assert "previous CLI" in cli("remote", "migrate", status=1).stderr
     git(remote, "cat-file", "-e", "main:index.md")
     assert "test.md" not in cli("bootstrap", "--role", "primary", cwd=repo).stdout
-    assert "test.md" not in cli("list", "--scope", "project", cwd=repo).stdout
-    cli("get", "--scope", "project", "test", cwd=repo, status=1)
+    assert "test.md" not in cli("list", cwd=repo).stdout
+    cli("get", "test", cwd=repo, status=1)

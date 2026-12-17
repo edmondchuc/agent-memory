@@ -26,19 +26,12 @@ def test_linked_worktrees_and_first_write(repo, tmp_path, home, cli, add):
     assert not home.exists()
     cli("init")
     assert not Path(project["path"]).exists()
-    add(scope="project", cwd=dirs[-1])
+    add(cwd=dirs[-1])
     for cwd in dirs:
-        assert (
-            "Private details"
-            in cli("get", "style", "--scope", "project", cwd=cwd).stdout
-        )
+        assert "Private details" in cli("get", "style", cwd=cwd).stdout
         cli("project", "init", cwd=cwd)
-    cli(
-        "update", "style", "--scope", "project", "--body", "New correction", cwd=dirs[1]
-    )
-    assert (
-        "New correction" in cli("get", "style", "--scope", "project", cwd=repo).stdout
-    )
+    cli("update", "style", "--body", "New correction", cwd=dirs[1])
+    assert "New correction" in cli("get", "style", cwd=repo).stdout
     assert len(json.loads((home / "config.json").read_text())["projects"]) == 1
     cli("validate")
 
@@ -49,15 +42,14 @@ def test_clones_moves_and_scoped_discovery(repo, tmp_path, cli, add):
     git(tmp_path, "clone", repo, first)
     git(tmp_path, "clone", repo, other)
     cli("init")
-    add("global-note")
-    add("first-note", "project", cwd=first)
-    add("second-note", "project", cwd=other)
+    add("first-note", cwd=first)
+    add("second-note", cwd=other)
     one = resolve(cli, first)
     assert one["project"] != resolve(cli, other)["project"]
     preview = cli(
         "bootstrap", "--role", "primary", "--cwd", other, GIT_DIR=str(first / ".git")
     ).stdout
-    assert "global-note" in preview and "second-note" in preview
+    assert "second-note" in preview
     assert "first-note" not in preview and "Private details" not in preview
     moved = first.rename(tmp_path / "moved")
     assert resolve(cli, moved)["project"] != one["project"]
@@ -72,17 +64,17 @@ def test_registration_nearest_ancestor_and_broken_git(tmp_path, cli, add):
     child = inner / "sub"
     child.mkdir(parents=True)
     cli("init")
-    add(scope="project", cwd=child, status=1)
-    assert not cli("list", "--scope", "global").stdout
+    add(cwd=child, status=1)
+    assert not cli("bootstrap", "--role", "primary", cwd=child).stdout
     cli("project", "init", outer, PATH="")
     assert resolve(cli, child) == resolve(cli, outer)
     cli("project", "init", inner, PATH="")
     assert resolve(cli, child) == resolve(cli, inner) != resolve(cli, outer)
-    add(scope="project", cwd=child, PATH="")
+    add(cwd=child, PATH="")
     (child / ".git").write_text("gitdir: missing\n")
     for action in ("init", "resolve"):
         cli("project", action, child, status=1)
-    add("other", "project", cwd=child, PATH="", status=1)
+    add("other", cwd=child, PATH="", status=1)
     result = cli("bootstrap", "--role", "primary", cwd=child)
     assert "warning" in result.stderr and "style" not in result.stdout
 
@@ -92,13 +84,13 @@ def test_collision_never_adopts_existing_store(cli, repo, add):
     directory = Path(resolve(cli, repo)["path"])
     directory.mkdir()
     (directory / "index.md").write_text("untouched")
-    assert "collision" in add(scope="project", cwd=repo, status=1).stderr
+    assert "collision" in add(cwd=repo, status=1).stderr
     assert (directory / "index.md").read_text() == "untouched"
 
 
 def test_broken_nested_repo_never_reads_parent(cli, add, repo):
     cli("init")
-    add("outer-only", "project", cwd=repo)
+    add("outer-only", cwd=repo)
     nested = repo / "child"
     (nested / ".git").mkdir(parents=True)
     result = cli("bootstrap", "--role", "primary", cwd=nested)
@@ -111,13 +103,13 @@ def test_new_checkout_at_reused_path_does_not_inherit_memories(
     cli, repo, add, tmp_path
 ):
     cli("init")
-    add("original", "project", cwd=repo)
+    add("original", cwd=repo)
     old = repo.rename(tmp_path / "elsewhere")
     git(tmp_path, "clone", old, repo)
     result = cli("bootstrap", "--role", "primary", cwd=repo)
     assert "original.md" not in result.stdout
     assert "identity" in result.stderr
-    add("new", "project", cwd=repo, status=1)
+    add("new", cwd=repo, status=1)
     cli("project", "init", repo, status=1)
 
 
@@ -126,7 +118,7 @@ def test_replaced_registered_directory_fails_closed(cli, tmp_path, add):
     root.mkdir()
     cli("init")
     cli("project", "init", root)
-    add("original", "project", cwd=root)
+    add("original", cwd=root)
     root.rename(tmp_path / "moved")
     root.mkdir()
     assert "original.md" not in cli("bootstrap", "--role", "primary", cwd=root).stdout
@@ -150,7 +142,7 @@ def test_cloud_resolution_rejects_unlinked_target(cli, repo):
 
 def test_legacy_identity_requires_explicit_confirmation(cli, home, repo, add):
     cli("init")
-    add("legacy", "project", cwd=repo)
+    add("legacy", cwd=repo)
     config = home / "config.json"
     data = json.loads(config.read_text())
     del next(iter(data["projects"].values()))["identity"]
@@ -158,3 +150,22 @@ def test_legacy_identity_requires_explicit_confirmation(cli, home, repo, add):
     assert "legacy.md" not in cli("bootstrap", "--role", "primary", cwd=repo).stdout
     cli("project", "init", repo)
     assert "legacy.md" in cli("bootstrap", "--role", "primary", cwd=repo).stdout
+
+
+def test_same_id_isolated_by_project(cli, add, repo, tmp_path):
+    second = tmp_path / "second"
+    git(tmp_path, "clone", repo, second)
+    cli("init")
+    for cwd in (repo, second):
+        add(cwd=cwd)
+        cli("update", "style", "--title", cwd.name, "--body", cwd.name, cwd=cwd)
+    for cwd in (repo, second):
+        listing = json.loads(
+            cli("bootstrap", "--role", "primary", "--json", cwd=cwd).stdout
+        )
+        assert set(listing) == {"project"}
+        assert f"[{cwd.name}]" in listing["project"]["entries"]
+        assert cli("get", "style", "--cwd", cwd).stdout.strip().endswith(cwd.name)
+    cli("remove", "style", cwd=second)
+    assert not cli("list", cwd=second).stdout
+    assert "style.md" in cli("list", cwd=repo).stdout
