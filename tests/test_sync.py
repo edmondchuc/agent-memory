@@ -657,3 +657,31 @@ def test_link_exchanges_only_the_selected_project(
     assert "pending.md" not in inspect(remote, "ls-tree", "-r", "main")
     other_status = owner("sync", "status", "--cwd", other, "--json")
     assert json.loads(other_status.stdout)["pending"] == ["pending"]
+
+
+@pytest.mark.parametrize("command", ["bootstrap", "list", "get", "audit"])
+def test_linked_read_rechecks_store_after_lock(task, tmp_path, monkeypatch, command):
+    from contextlib import contextmanager
+    from shutil import copytree
+
+    from agent_memory import cli
+    from agent_memory.files import StoreError
+
+    owner = task("owner")
+    save(owner, "same", "original")
+    folder = Path(json.loads(owner("project", "resolve", "--json").stdout)["path"])
+    original = cli.locked
+
+    @contextmanager
+    def replace_before_lock(path):
+        moved = folder.rename(tmp_path / "original")
+        copytree(moved, folder)
+        with original(path):
+            yield
+
+    monkeypatch.setenv("AGENT_MEMORY_ROLE", "cloud")
+    monkeypatch.setenv("AGENT_MEMORY_PROJECT", "rdflib")
+    monkeypatch.setattr(cli, "locked", replace_before_lock)
+    args = cli.parser().parse_args([command, "same"] if command == "get" else [command])
+    with pytest.raises(StoreError, match="missing or replaced linked store"):
+        cli.run(args, tmp_path / "owner-home", tmp_path / "owner", command)

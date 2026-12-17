@@ -256,6 +256,9 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
             folder = store.registry.folder(project.id)
             if store.registry.native(project.id):
                 project_lock.enter_context(locked(store.registry.checkout(project.id)))
+                # The source or linked store may have changed while waiting.
+                store.registry.task_project = project
+                store.project(cwd)
             hidden = store.registry.hidden(project.id)
         if command in ("bootstrap", "audit"):
             size = getattr(args, "budget", None) or discovery.budget(
