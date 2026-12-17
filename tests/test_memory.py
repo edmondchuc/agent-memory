@@ -258,10 +258,11 @@ def test_doctor_does_not_probe_user_settings(cli, home, tmp_path, monkeypatch, c
     )
 
     def guard(operation):
-        def check(path, *args, **kwargs):
-            if not isinstance(path, int):
+        def check(*args, **kwargs):
+            path = args[0] if args else kwargs.get("path", kwargs.get("file"))
+            if path is not None and not isinstance(path, int):
                 assert not Path(os.fsdecode(path)).is_relative_to(user_home), path
-            return operation(path, *args, **kwargs)
+            return operation(*args, **kwargs)
 
         return check
 
@@ -269,6 +270,9 @@ def test_doctor_does_not_probe_user_settings(cli, home, tmp_path, monkeypatch, c
     for module, name in (
         (os, "stat"),
         (os, "lstat"),
+        (os, "access"),
+        (os, "listdir"),
+        (os, "scandir"),
         (os, "open"),
         (io, "open"),
         (builtins, "open"),
