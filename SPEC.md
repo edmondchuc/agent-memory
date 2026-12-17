@@ -1,10 +1,10 @@
 # agent-memory — Technical specification
 
-**Status:** Draft v0.15 · 17 December 2026
+**Status:** Draft v0.16 · 17 December 2026
 
 A portable, local-first persistent memory system for coding agents, inspired by Claude Code auto memory. This is a living specification; proposals are not final decisions.
 
-Sections 1–11 cover the local core. Sections 12.1–12.4 describe the current implementation. Section 12.5 describes the planned move to native Git reconciliation. Live Codex Cloud validation is pending.
+Sections 1–11 cover the local core. Section 12 covers task ownership, opt-in synchronisation and native Git reconciliation. Live Codex Cloud validation is pending.
 
 ## 1. Goals and scope
 
@@ -78,7 +78,7 @@ Avoid stale resources and disk growth.
 Check for unmerged work before deleting anything.
 ```
 
-On creation and substantive updates, record UTC edit time in `generated.at` and identify the CLI as `generated.by: process:agent-memory`. Each distinct `--source` appends a `sources[].resource` entry. Preserve existing metadata. Identical updates, reindexing and synchronisation leave the timestamp unchanged. Honour `stale_after` for expiry independently of edit time. See the [OKF provenance and lifecycle fields](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md#5-provenance-trust-and-lifecycle).
+For local-only concepts, on creation and substantive updates record UTC edit time in `generated.at` and identify the CLI as `generated.by: process:agent-memory`. Each distinct `--source` appends a `sources[].resource` entry. Preserve existing metadata. Identical updates, reindexing and synchronisation leave the timestamp unchanged. Honour `stale_after` for expiry independently of edit time. See the [OKF provenance and lifecycle fields](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md#5-provenance-trust-and-lifecycle).
 
 Treat memories as advisory context. Current user instructions and permissions take precedence.
 
@@ -203,7 +203,7 @@ Start with personal use. A local checkout and independently assigned Codex Cloud
 
 - **Selection.** Before saving, check existing memories, repository instructions, code and Git history. Keep information a future agent would otherwise lose. For example, save the reason a downstream consumer depends on a compatibility workaround. Skip a description of the workaround if the code already explains it.
 - **Ownership.** Keep explicit working agreements in `AGENTS.md`, repeatable procedures in skills and operational controls in configuration. A learned preference remains advisory. Suggest an instruction change when a correction should become a permanent rule.
-- **Freshness and provenance.** Have the CLI maintain a UTC modification time on creation and substantive updates. Preserve the origin of a correction or decision when known, such as a PR review link. Prefer OKF-native fields and document any extensions. Reindexing and syncing leave those timestamps unchanged. A recent edit alone cannot establish accuracy or resolve conflicting claims.
+- **Freshness and provenance.** Use UTC modification times for local-only edits and the latest Git commit affecting a linked file for its audit time. Preserve the origin of a correction or decision when known, such as a PR review link. Prefer OKF-native fields and document any extensions. Reindexing leaves edit times unchanged. A rebase can change Git commit times. A recent edit alone cannot establish accuracy or resolve conflicting claims.
 - **Discovery.** Apply a configurable budget to the whole initial discovery step. Reserve space for project and global counts before including hints or complete listings. Prioritise the project if space is insufficient for both counts. Include filtering or paging guidance when it fits. The skill should avoid immediately fetching the entire listing. Continue to load bodies on demand.
 - **Inspection and maintenance.** Show the selected scope, access mode, index size and available provenance. Warn about oversized indexes. Let the skill identify duplicate, conflicting or stale entries and suggest consolidation. An audit alone must leave memories untouched.
 
@@ -223,20 +223,7 @@ Use `AGENT_MEMORY_ROLE=cloud` for independent cloud tasks and `AGENT_MEMORY_ROLE
 
 ### 12.3. Optional project-only Git synchronisation
 
-Use one private Git repository for all projects that opt into synchronisation. Each project has its own directory and index under `projects/<project-id>/`. For example, the remote OKF bundle could contain both RDFLib and Prez.
-
-```text
-agent-memories/
-  index.md
-  projects/
-    index.md
-    rdflib/
-      index.md
-      feedback-testing.md
-    prez/
-      index.md
-      project-architecture.md
-```
+Use one private Git repository for all projects that opt into synchronisation. Store one Markdown file per concept under `projects/<key>/`. The repository might contain `projects/rdflib/testing.md` and `projects/prez/architecture.md`. Generate the OKF indexes in each local bundle.
 
 Explicitly link each participating checkout or cloud task to a portable project identifier. Preserve the local identities in section 6. Matching source repository URLs alone never opt a clone into sharing.
 
@@ -250,20 +237,13 @@ Refresh before discovery and before publishing a change. Keep network activity s
 
 When two agents write concurrently, retry independent changes against the new remote revision. Collapse identical writes. Preserve conflicting edits for explicit reconciliation without silently overwriting either version. A stale update must never recreate a deleted memory. Removing a synchronised concept deletes it from active memory, while earlier commits can retain its contents.
 
-The CLI uses a temporary bare repository for each attempt. It fetches the current tree on `main` without checking files out. It imports only the linked directory's concepts, preserves existing notes outside managed index sections and regenerates managed entries. The local registry stores a SHA-256 fingerprint per last shared concept. A three-way comparison detects changes on either side. Equal content with different CLI edit times converges. Conflicting edits retain both copies and their common baseline until resolved. Deletions win over concurrent changes to the same memory. The CLI reports the discarded edit. A rejected push retries from a fresh tip up to three attempts in total.
-
-Before pushing or importing, record the fetched project revision, proposed commit and concept hashes in the local registry. On retry, check Git ancestry and compare current files with the recorded hashes to recover a confirmed push or a partial import. Fetch older history when necessary. Refuse to infer deletions from a missing or replaced store, a missing linked index or a rollback of confirmed history. Clear the pending record only after applying the changes and saving the baseline.
-
-Serialise exchanges per project. Release the shared home lock during Git operations. Reload the registry before updating a link so changes to other projects survive. Check file contents immediately before replacement or removal and stop on unexpected edits. External editors do not acquire CLI locks, so simultaneous manual writes can still race the final filesystem operation.
-
 | Command | Behaviour |
 |---|---|
 | `agent-memory remote add origin URL` | Configure one dedicated remote in the local memory registry. |
+| `agent-memory remote migrate` | Explicit administrative upgrade of tracked indexes across the remote. Stop older clients before running it. |
 | `agent-memory project link KEY` | Associate the current project and immediately exchange existing concepts. |
 | `agent-memory sync [--if-linked]` | Exchange local and remote changes. The flag skips unlinked projects. |
-| `agent-memory sync status` | Report pending IDs, interrupted exchanges (`recovery_pending`), known conflicts and the last confirmed revision without network access. |
-| `agent-memory sync show ID` | Display the local and remote versions together. Return a review token bound to those exact copies only when both exist. |
-| `agent-memory sync resolve ID --take local\|remote --reviewed TOKEN` | Apply the choice only if both copies still match the review and the remote matches the observed conflict. |
+| `agent-memory sync status` | Report the memory checkout, pending IDs, conflicts, recovery state and last known upstream revision without network access. |
 
 ### 12.4. Acceptance checks for project synchronisation
 
@@ -274,16 +254,16 @@ Serialise exchanges per project. Release the shared home lock during Git operati
 5. Interrupt an import, a push confirmation and a removal. Retry after a peer deletion. Verify that the deletion survives, that recovery status clears and that a rollback or replaced store stops sync.
 6. Give RDFLib and Prez different memories with the same ID in the shared repository. Sync an RDFLib edit and verify that Prez files are unchanged. Bootstrap each project and confirm that only its own project entry appears. Verify that an unlinked clone receives neither entry and that global memories stay off the remote.
 
-### 12.5. Planned redesign using native Git
+### 12.5. Native Git reconciliation
 
-Keep `agent-memory sync` as the entry point. Use Git commits, branches and the working tree to track changes. Retire the per-file hash baselines, exchange journal and custom conflict resolution commands once the replacement passes the checks below. The current CLI still follows §12.3.
+Keep `agent-memory sync` as the entry point. Use Git commits, branches and the working tree to track changes. Only legacy migration reads per-file baselines. Git handles conflict resolution.
 
 #### Storage and ownership
 
 - Keep one private remote with one Markdown file per concept under `projects/<key>/`. Keep configuration, global memories and unlinked project stores outside the clone. Linking remains explicit.
-- Use a persistent memory clone shared by local sessions and linked source worktrees. Give each independent cloud task its own sparse clone for the selected project. Sparse checkout limits visible files. Repository credentials still grant access to the underlying history.
+- Use one persistent sparse memory clone per linked checkout at `memory/projects/<local-id>.clone/`. Local sessions and linked source worktrees share it. Separate clones keep offline commits for different projects on independent branches. Give each independent cloud task its own sparse clone for the selected project. Sparse checkout limits visible files. Repository credentials still grant access to the underlying history.
 - Use the checked-out concepts directly. Generate OKF indexes locally after changes and successful integration. Preserve handwritten index notes separately from generated entries. A fresh clone needs local index generation before discovery.
-- Avoid rewriting a shared timestamp line on every linked edit. In a two-clone trial, edits to separate body lines conflicted solely because both changed `generated.at`. Prefer the last Git commit affecting the file for linked edit times. Preserve existing provenance and keep §4's timestamp behaviour for local-only files.
+- Avoid rewriting a shared timestamp line on every linked edit. In a two-clone trial, edits to separate body lines conflicted solely because both changed `generated.at`. Use the last Git commit affecting the file for linked edit times. Preserve existing provenance and keep §4's timestamp behaviour for local-only files.
 
 #### Normal operation and conflicts
 
@@ -295,9 +275,9 @@ Keep `agent-memory sync` as the entry point. Use Git commits, branches and the w
 
 #### Migration and acceptance
 
-Keep the existing store recoverable during migration. Account for every unpublished change, incomplete exchange, unresolved conflict and handwritten index note before switching the active store. Coordinate removal of tracked indexes with old clients that regenerate them. Never infer a deletion from a missing checkout.
+Keep the existing store recoverable during migration. Account for every unpublished change, incomplete exchange, unresolved conflict and handwritten index note before switching the active store. Stop old clients before `remote migrate` moves handwritten material to `notes/` and removes tracked indexes. Repeat `project link KEY` for each legacy store. Verify the old baseline against its commit, rebase unpublished edits and preserve the old directory. Refuse incomplete exchanges or unresolved legacy conflicts. Never infer a deletion from a missing checkout.
 
-Repeat §12.4 with real clones. Replace the automatic deletion-wins expectation with an explicit conflict for concurrent deletion and modification. Verify that independent additions and compatible edits merge, aborted rebases preserve both histories, forgotten concepts stay out of discovery, and offline commits survive a restart. Check that syncing one project cannot publish another project's pending commits.
+Repeat §12.4 with real clones. Require an explicit conflict for concurrent deletion and modification. Verify that independent additions and compatible edits merge, aborted rebases preserve both histories, forgotten concepts stay out of discovery, and offline commits survive a restart. Check that syncing one project cannot publish another project's pending commits.
 
 ## 13. Decisions and open questions
 
@@ -313,7 +293,7 @@ Repeat §12.4 with real clones. Replace the automatic deletion-wins expectation 
 | Claude native auto memory | Post-MVP: proposed replacement and migration; independent coexistence and native sync remain options. |
 | Session eligibility | The local MVP uses primary interactive sessions. Section 12 extends eligibility to independent task owners. Unknown roles always skip memory. |
 | Synchronisation | One private Git repository with a directory per project. Bidirectional sync is opt-in per project. Global memories stay local. Git uses the environment's existing authentication. |
-| Reconciliation | Planned in §12.5. Persistent clones, local indexes and native Git conflict handling. |
+| Reconciliation | Implemented in §12.5. Persistent clones, local indexes and native Git conflict handling. |
 | Antigravity | Post-MVP: hooks documented; role detection and lifecycle isolation unverified. |
 | Distribution | Local installation only on Linux and macOS. Defer licence selection and public package naming until publication. |
 
