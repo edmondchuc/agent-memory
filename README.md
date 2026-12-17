@@ -47,6 +47,11 @@ and preferences. Never store secrets.
 When a preference's scope is unclear, ask before saving it. For preferences
 that apply across all projects, suggest adding them to the user's global
 `AGENTS.md`. Edit that file only when explicitly asked.
+
+Keep memories current as you work. Update existing memories when
+decisions change. Remove memories that are demonstrably obsolete or
+redundant. Never delete solely because of age. Ask when uncertain.
+Honour explicit requests to forget.
 ```
 
 A global startup rule runs in each project. Memories stay separate.
