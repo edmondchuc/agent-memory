@@ -41,6 +41,23 @@ def put(repo, name, body):
     repo.commit()
 
 
+def test_push_can_advance_tracking_ref_before_publish_returns(clones, monkeypatch):
+    repo = clones("local")
+    put(repo, "a", "ours")
+    git = repo.git
+
+    def push_with_tracking(*args, **kwargs):
+        if args[0] == "push":
+            # A named remote updates the tracking ref even on older Git.
+            return git("push", "--quiet", "origin", args[-1])
+        return git(*args, **kwargs)
+
+    monkeypatch.setattr(repo, "git", push_with_tracking)
+    repo.publish()
+    assert repo.upstream() == git("rev-parse", "HEAD").strip()
+    assert not repo.pending()
+
+
 def test_independent_commits_and_sparse_checkout(clones):
     left = clones("left")
     right = clones("right")

@@ -336,5 +336,8 @@ class Clone(Git):
         if self.dirty():
             raise StoreError("manual edits during sync, review before retrying")
         self.git("push", "--quiet", self.url, f"{head}:{MAIN}")
-        self.git("update-ref", UPSTREAM, head, upstream or "")
+        # Git 2.56+ can update origin/main even when pushing by URL.
+        # Otherwise advance it only if it still matches our original tip.
+        if self.upstream() != head:
+            self.git("update-ref", UPSTREAM, head, upstream or "")
         notice(self.path).unlink(missing_ok=True)
