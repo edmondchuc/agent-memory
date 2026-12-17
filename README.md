@@ -20,8 +20,8 @@ If your shell cannot find `agent-memory`, run `uv tool update-shell` and open a 
 
 ### Choose a version
 
-- **Latest development code** — Run `uv tool upgrade agent-memory` to refresh an installation made with the command above.
-- **Specific release** — Choose a tag from [GitHub Releases](https://github.com/edmondchuc/agent-memory/releases) once available. Append `@TAG` to the Git URL in the install command, replacing `TAG` with the exact tag name. To switch releases, repeat the install command with the new tag.
+- **Latest development code** — Run `uv tool install --reinstall --python 3.15 git+https://github.com/edmondchuc/agent-memory.git` to pick up new commits even when the package version is unchanged.
+- **Specific release** — Choose a tag from [GitHub Releases](https://github.com/edmondchuc/agent-memory/releases) once available. Append `@TAG` to the Git URL in the install command, replacing `TAG` with the exact tag name. To switch releases, repeat the install command with `--reinstall` and the new tag.
 - **Local checkout** — Run `uv tool install --python 3.15 .` from the repository root.
 
 ### Memory location and diagnostics
