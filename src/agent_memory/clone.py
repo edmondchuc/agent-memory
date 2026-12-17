@@ -100,6 +100,7 @@ class Clone(Git):
         )
         self.git("config", "branch.main.remote", "origin")
         self.git("config", "branch.main.merge", MAIN)
+        self.git("config", "merge.renames", "false")
         self.git("config", "user.name", "agent-memory")
         self.git("config", "user.email", "agent-memory@localhost")
         self.git(
@@ -113,7 +114,8 @@ class Clone(Git):
         previous = read(exclude) if exclude.exists() else None
         write(
             exclude,
-            (previous or "") + f"\n!/{self.prefix}*.md\n/{self.prefix}index.md\n",
+            (previous or "")
+            + f"\n!/projects/\n!/{self.prefix}\n!/{self.prefix}*.md\n/{self.prefix}index.md\n",
             expected=previous,
         )
 
@@ -143,7 +145,10 @@ class Clone(Git):
         ):
             if Path(name).stem in okf.RESERVED:
                 continue
-            okf.parse(self.git("show", f"{ref}:{name}"))
+            text = self.git("show", f"{ref}:{name}")
+            okf.parse(text)
+            if re.search(r"^<{7} .*?^={7}$.*?^>{7} ", text, re.MULTILINE | re.DOTALL):
+                raise StoreError("unresolved Git markers in memory concept")
 
     def verify_checkout(self) -> None:
         if busy(self.path):
@@ -169,10 +174,17 @@ class Clone(Git):
             result.add(match[2])
         return result
 
+    def untracked(self) -> set[str]:
+        # A global excludesFile must never silently discard a local concept.
+        return paths(self.git("ls-files", "--others", "-z")) - {
+            self.prefix + "index.md"
+        }
+
     def dirty(self) -> set[str]:
-        return paths(
-            self.git("diff", "--no-renames", "--name-only", "-z", "HEAD")
-        ) | paths(self.git("ls-files", "--others", "--exclude-standard", "-z"))
+        return (
+            paths(self.git("diff", "--no-renames", "--name-only", "-z", "HEAD"))
+            | self.untracked()
+        )
 
     def outgoing(self) -> list[str]:
         upstream = self.upstream()
@@ -209,14 +221,10 @@ class Clone(Git):
         okf.lines_for(okf.concepts(self.folder))
         if self.git("diff", "--cached", "--name-only", "-z"):
             raise StoreError("finish the staged changes in the memory clone first")
-        names = (
-            paths(self.git("ls-files", "--others", "--exclude-standard", "-z"))
-            if initial
-            else self.dirty()
-        )
+        names = self.untracked() if initial else self.dirty()
         self.ids(names)
         if names:
-            self.git("add", "--", *sorted(names))
+            self.git("add", "--force", "--", *sorted(names))
             self.git("commit", "--quiet", "-m", f"chore(memory): update {self.key}")
         elif initial:
             self.git(
@@ -229,12 +237,6 @@ class Clone(Git):
 
     def integrate(self, tip: str) -> None:
         marker = notice(self.path)
-        if conflicts(self.path):
-            upstream = json.loads(read(marker))["upstream"]
-            if not self.ancestor(upstream, "HEAD"):
-                raise StoreError(
-                    "unresolved conflicts, run git rebase origin/main in the memory clone"
-                )
         if self.ancestor(tip, "HEAD"):
             return
         # Rebase stops at the first conflict. Later commits may contain
@@ -251,7 +253,16 @@ class Clone(Git):
                 self.prefix,
             )
         )
-        potential = self.pending() & {Path(name).stem for name in incoming}
+        potential = (self.pending() | set(okf.concepts(self.folder))) & {
+            Path(name).stem for name in incoming
+        }
+        if conflicts(self.path):
+            upstream = json.loads(read(marker))["upstream"]
+            if not self.ancestor(upstream, "HEAD"):
+                self.record_conflicts(tip, potential)
+                raise StoreError(
+                    "unresolved conflicts, run git rebase --reapply-cherry-picks origin/main in the memory clone"
+                )
         try:
             self.git(
                 "rebase",
@@ -267,16 +278,21 @@ class Clone(Git):
             names = paths(self.git("diff", "--name-only", "-z", "--diff-filter=U"))
             if not names or not busy(self.path):
                 raise
-            ids = sorted(self.ids(names) | potential | conflicts(self.path))
-            write(
-                marker,
-                json.dumps({"upstream": tip, "ids": ids}) + "\n",
-                expected=read(marker) if marker.exists() else None,
-            )
+            ids = self.record_conflicts(tip, self.ids(names) | potential)
             self.git("rebase", "--abort")
             raise StoreError(
-                f"conflicting memories: {', '.join(ids)}. Run git rebase origin/main in {self.path}"
+                f"conflicting memories: {', '.join(ids)}. Run git rebase --reapply-cherry-picks origin/main in {self.path}"
             ) from exc
+
+    def record_conflicts(self, tip: str, names: set[str]) -> list[str]:
+        marker = notice(self.path)
+        ids = sorted(names | conflicts(self.path))
+        write(
+            marker,
+            json.dumps({"upstream": tip, "ids": ids}) + "\n",
+            expected=read(marker) if marker.exists() else None,
+        )
+        return ids
 
     def publish(self) -> None:
         head = self.git("rev-parse", "HEAD").strip()

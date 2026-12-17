@@ -139,3 +139,19 @@ def test_git_cannot_relocate_edits_across_projects(clones):
     assert conflicts(right.path) == {"a"}
     assert not (right.path / "projects/two").exists()
     assert not right.dirty()
+
+
+def test_global_excludes_do_not_discard_concepts(clones, tmp_path):
+    repo = clones("owner")
+    excludes = tmp_path / "ignored"
+    excludes.write_text("projects/\n")
+    repo.git("config", "core.excludesFile", str(excludes))
+    put(repo, "pending", "preserve")
+    assert repo.pending() == {"pending"}
+
+
+def test_unresolved_text_markers_cannot_be_pushed(clones):
+    repo = clones("owner")
+    put(repo, "conflict", "<<<<<<< HEAD\nfirst\n=======\nsecond\n>>>>>>> change")
+    with pytest.raises(StoreError, match="markers"):
+        repo.publish()
