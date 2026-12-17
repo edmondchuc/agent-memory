@@ -120,14 +120,14 @@ For Codex Cloud, perform setup in a private task home before setting `AGENT_MEMO
 
 Run `agent-memory sync --if-linked` before discovery in read-write sessions. Bootstrap stays local. Each linked change is committed locally and immediately offered to the remote. Manual edits are committed on the next sync. Git rebases unpublished commits onto `origin/main` and retries rejected pushes up to three attempts. Never edit the clone during sync.
 
-Use `agent-memory sync status --json` to inspect the memory checkout path, last known upstream revision, pending IDs and conflicts offline. Retry a failed publication with `agent-memory sync`. Preserve a disposable workspace until its pending commits reach Git. If the remote history has been rewritten or the checkout is missing, restore the expected history or the original checkout before retrying.
+Use `agent-memory sync status --json` to inspect the memory checkout path, last known upstream revision, pending IDs and conflicts offline. Retry a failed publication with `agent-memory sync`. Preserve a disposable workspace until its pending commits reach Git. If the remote history has been rewritten or the checkout is missing, restore the expected history or the original checkout before retrying. A missing linked index also stops sync. Restore it together with any missing files before retrying, or link from a separate home if the original files are unavailable.
 
 ### Resolve a conflict
 
 Git can combine compatible edits. Conflicting edits and concurrent deletion and modification need review. The CLI records affected IDs, aborts the automatic rebase and withholds unresolved memories from discovery and retrieval. It stops new edits to that linked project until reconciliation succeeds.
 
 1. Run `agent-memory sync status` from the source project. Open the reported `checkout` directory in a separate shell. Perform the following Git operations there. Leave the source repository alone.
-2. Run `git status`. If a rebase is already in progress, inspect it before continuing. Otherwise run `git rebase --reapply-cherry-picks origin/main`.
+2. Run `git status`. If a rebase is already in progress, inspect it before continuing. If sync reports that a peer removed an independently added memory, inspect `git log -p origin/main..HEAD` and use `git rebase -i --reapply-cherry-picks origin/main`. Drop a commit only if all its changes should be discarded. Edit mixed commits to preserve unrelated changes. A plain replay could restore the deleted memory without a conflict. For other conflicts, run `git rebase --reapply-cherry-picks origin/main`.
 3. Inspect `git status`, `git diff` and the affected concepts. During a rebase, stage 2 is the upstream side and stage 3 is the local commit being replayed. Use `git show :2:projects/rdflib/testing.md` and `git show :3:projects/rdflib/testing.md` for a file present on both sides. A deleted side has no entry.
 4. Edit the chosen result and use `git add -- PATH`, or use `git rm -- PATH` to confirm removal. Run `git rebase --continue`. Repeat for later commits. To abandon resolution, run `git rebase --abort`. Keep unresolved memories out of use.
 5. From the source checkout, run `agent-memory sync` to validate, publish and refresh the index. Check `agent-memory sync status` again. The previous `sync show` and `sync resolve` commands have been retired.
