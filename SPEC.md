@@ -1,6 +1,6 @@
 # agent-memory — Technical specification
 
-**Status:** Draft v0.18 · 17 December 2026
+**Status:** Draft v0.19 · 17 December 2026
 
 A portable, local-first memory system for coding agents. The CLI and Markdown store work independently of any agent runtime.
 
@@ -100,7 +100,11 @@ Treat memories as advisory context. Current user instructions and permissions ta
 | `agent-memory reindex` | Rebuild managed indexes deterministically without rewriting concepts. |
 | `agent-memory doctor` | Report the selected store and local runtime, and validate the store without modifying it. |
 
-Use Python 3.15+ and the standard library's `argparse` for commands, subcommands, flags and help text. Keep argument parsing separate from storage and project resolution. Support Linux and macOS. Install from a checkout with `uv tool install --python 3.15 .` or from a published release with `uv tool install --python 3.15 agent-memory`.
+Use Python 3.15+ and the standard library's `argparse` for commands, subcommands, flags and help text. Keep argument parsing separate from storage and project resolution. Support Linux and macOS.
+
+Install from GitHub with `uv tool install --python 3.15 git+https://github.com/edmondchuc/agent-memory.git`. The unpinned URL follows the default branch. Append `@TAG` using the exact GitHub release tag to pin a version. For local development, install from the checkout with `uv tool install --python 3.15 .`. Installation leaves the user's store and agent configuration untouched.
+
+The package version comes from `pyproject.toml`. Each [GitHub release](docs/releasing.md) identifies the tested commit with an annotated Git tag and includes a wheel and Python source distribution built from that commit. Verify both packages in isolated tool environments before publication.
 
 Use `--scope global` or `--scope project`. IDs are 1–120 lowercase ASCII letters, digits, hyphens or underscores, starting with a letter or digit. Omit the file extension. The IDs `index` and `log` are reserved. Use `--body -` for stdin. The memory profile requires a non-empty type, title, description and body. Scope comes from the directory.
 
@@ -275,6 +279,6 @@ Repeat §12.4 with real clones. Require an explicit conflict for concurrent dele
 | Session eligibility | The local MVP uses primary interactive sessions. Section 12 extends eligibility to independent task owners. Unknown roles always skip memory. |
 | Synchronisation | One private Git repository with a directory per project. Bidirectional sync is opt-in per project. Global memories stay local. Git uses the environment's existing authentication. |
 | Reconciliation | Implemented in §12.5. Persistent clones, local indexes and native Git conflict handling. |
-| Distribution | MIT-licensed CLI. Use `agent-memory` for both the PyPI distribution and executable. Publish a wheel and source distribution with the CLI, package documentation, licence and build metadata. |
+| Distribution | MIT-licensed CLI distributed through GitHub Releases. The package and executable are both named `agent-memory`. |
 
 Revisit the profile and optional lifecycle automation after testing the shared skill in independent sessions across multiple harnesses.

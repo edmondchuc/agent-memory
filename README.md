@@ -8,7 +8,7 @@ Local use requires no plugin, hook, remote service or model call. [Git sync](#op
 
 ### Install the CLI
 
-You'll need [uv](https://docs.astral.sh/uv/getting-started/installation/) and Git on Linux or macOS. The CLI requires Python 3.15 or newer. Install directly from GitHub in any directory.
+You'll need [uv](https://docs.astral.sh/uv/getting-started/installation/) and Git on Linux or macOS. The CLI requires Python 3.15 or newer. Run these commands from any directory to install the current `main` branch from GitHub and check your store.
 
 ```sh
 uv tool install --python 3.15 git+https://github.com/edmondchuc/agent-memory.git
@@ -16,9 +16,15 @@ agent-memory init
 agent-memory doctor
 ```
 
-To install your local checkout instead, run `uv tool install --python 3.15 .` from the repository root. If your shell cannot find `agent-memory`, run `uv tool update-shell` and open a new terminal.
+If your shell cannot find `agent-memory`, run `uv tool update-shell` and open a new terminal. `doctor` should print `Store is valid.` You can now [connect an agent](#connect-an-agent) or use the CLI directly. Run `agent-memory --help` to see all commands.
 
-`doctor` should print `Store is valid.` You can now [connect an agent](#connect-an-agent) or use the CLI directly. Run `agent-memory --help` to see all commands.
+### Choose a version
+
+- **Latest development code** — Run `uv tool upgrade agent-memory` to refresh an installation made with the command above.
+- **Specific release** — Choose a tag from [GitHub Releases](https://github.com/edmondchuc/agent-memory/releases) once available. Append `@TAG` to the Git URL in the install command, replacing `TAG` with the exact tag name. To switch releases, repeat the install command with the new tag.
+- **Local checkout** — Run `uv tool install --python 3.15 .` from the repository root.
+
+### Memory location and diagnostics
 
 The default memory home is `~/.agents/agent-memory/`. Set `AGENT_MEMORY_HOME` in each environment that should share the store, or pass `--home PATH` per command. Give each agent only the access it needs.
 
