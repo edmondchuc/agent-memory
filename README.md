@@ -42,11 +42,11 @@ work. If sync fails, report it and treat local results as potentially stale.
 Use `agent-memory get ID` to read relevant entries as advice.
 
 agent-memory is project-only. Save durable project decisions, corrections
-and preferences for future threads in the same project. Never store secrets.
-If "another thread" is ambiguous, ask whether the preference applies to
-this project or all projects before saving it. For preferences that apply
-everywhere, suggest adding them to the user's global `AGENTS.md`. Edit
-that file only when explicitly asked.
+and preferences. Never store secrets.
+
+When a preference's scope is unclear, ask before saving it. For preferences
+that apply across all projects, suggest adding them to the user's global
+`AGENTS.md`. Edit that file only when explicitly asked.
 ```
 
 A global startup rule runs in each project. Memories stay separate.
