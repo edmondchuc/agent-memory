@@ -32,6 +32,9 @@ def bounded(preview: dict[str, str], size: int) -> dict:
 
     if fits(preview):
         return {"project": preview}
+    listing = {"entries": preview["entries"]}
+    if fits(listing):
+        return {"project": listing}
     summary = {"count": len(preview["entries"].splitlines())}
     if not fits(summary):
         return {}

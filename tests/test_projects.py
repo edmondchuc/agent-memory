@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 
+import pytest
 from conftest import git
 
 
@@ -171,15 +172,23 @@ def test_same_id_isolated_by_project(cli, add, repo, tmp_path):
     assert "style.md" in cli("list", cwd=repo).stdout
 
 
-def test_directory_fallback_respects_git_discovery_ceiling(cli, add, repo, tmp_path):
+@pytest.mark.parametrize("git_root", [True, False])
+def test_discovery_ceiling_blocks_reads_and_writes(cli, add, repo, tmp_path, git_root):
     cli("init")
     cli("project", "init", tmp_path)
     add("outer")
     add("inner", cwd=repo)
-    nested = repo / "nested"
-    nested.mkdir()
-    env = {"cwd": nested, "GIT_CEILING_DIRECTORIES": str(repo)}
-    assert not cli("bootstrap", "--role", "primary", **env).stdout
-    cli("update", "outer", "--body", "wrong project", **env, status=1)
+    boundary = repo if git_root else tmp_path / "plain"
+    nested = boundary / "nested"
+    nested.mkdir(parents=True)
+    alias = tmp_path / "alias"
+    alias.symlink_to(boundary)
+    expected = "inner" if git_root else "outer"
+    assert expected in cli("bootstrap", "--role", "primary", cwd=nested).stdout
+    for ceiling in (str(boundary), f"{boundary}/", str(alias)):
+        env = {"cwd": nested, "GIT_CEILING_DIRECTORIES": ceiling}
+        assert not cli("bootstrap", "--role", "primary", **env).stdout
+        for name in ("outer", "inner"):
+            cli("update", name, "--body", "wrong project", **env, status=1)
     assert "Private details" in cli("get", "outer").stdout
-    assert "inner.md" in cli("bootstrap", "--role", "primary", cwd=nested).stdout
+    assert "Private details" in cli("get", "inner", cwd=repo).stdout

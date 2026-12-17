@@ -41,12 +41,14 @@ def test_discovery_budget_counts_escaped_path_bytes():
     from agent_memory.discovery import bounded, json_line
 
     preview = {"entries": "café", "index": "/store\udc80/index.md"}
-    scopes = {"project": preview}
-    line = json_line(scopes)
-    assert json.loads(line.decode("utf-8")) == scopes
-    assert bounded(preview, len(line)) == scopes
-    smaller = bounded(preview, len(line) - 1)
-    assert len(json_line(smaller)) < len(line)
+    expected = {"project": preview}
+    line = json_line(expected)
+    assert json.loads(line.decode("utf-8")) == expected
+    assert bounded(preview, len(line)) == expected
+    listing = {"project": {"entries": preview["entries"]}}
+    minimum = len(json_line(listing))
+    assert bounded(preview, minimum) == listing
+    assert "entries" not in bounded(preview, minimum - 1).get("project", {})
 
 
 def test_discovery_and_audit(cli, add, home, repo):

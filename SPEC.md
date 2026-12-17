@@ -110,7 +110,7 @@ Resolve the project from the working directory or `--cwd` for every memory comma
 
 `doctor --json` returns `home`, `python`, `git`, `mode` and `errors`. Git is the executable path or `null` when unavailable. A valid local store can pass without Git. Missing or invalid stores produce diagnostics and a nonzero exit code. Integration-specific checks belong in the relevant guide.
 
-Initialisation must be idempotent and preserve existing memories. Reads, including resolution and bootstrap, must never create files or directories. The first project-scoped save creates the store for a resolved project if needed. Non-Git projects require explicit registration first. An unresolved project write must fail before changing the store.
+Initialisation must be idempotent and preserve existing memories. Reads, including resolution and bootstrap, must never create files or directories. Run `agent-memory init` once per memory home. The first save in a Git checkout creates its project store if needed. Non-Git projects require explicit registration first. An unresolved project write must fail before changing the store.
 
 Removal deletes the requested local concept and its managed index entry. The CLI keeps no trash copy. See section 12 for Git history. Provide meaningful exit codes, stderr diagnostics and optional JSON. Use deterministic ordering, atomic writes, locking and a proper YAML parser. The CLI must never invoke a model.
 
@@ -163,7 +163,7 @@ Local-first by default; no automatic upload or telemetry. Restrict memory direct
 
 - Fresh system initialisation produces a valid, human-readable OKF bundle. Repeated initialisation preserves content.
 
-- Resolve and bootstrap leave the filesystem unchanged. The first project save creates the correct store without a separate setup step for Git projects. A project save in an unregistered non-Git location fails without writing to the store.
+- Resolve and bootstrap leave the filesystem unchanged. After `agent-memory init`, the first save in a Git checkout creates the correct store without `agent-memory project init`. A project save in an unregistered non-Git location fails without writing to the store.
 
 - Explicitly forgetting a memory removes its file and managed index entry. Reindexing does not restore it, and agent-memory retains no archive or trash copy.
 
@@ -190,7 +190,7 @@ Start with personal use. A local checkout and independently assigned cloud tasks
 - **Selection.** Before saving, check existing memories, repository instructions, code and Git history. Keep information a future agent would otherwise lose. For example, save the reason a downstream consumer depends on a compatibility workaround. Skip a description of the workaround if the code already explains it.
 - **Ownership.** Keep explicit working agreements in project instructions, repeatable procedures in skills and operational controls in configuration. A learned preference remains advisory. Suggest an instruction change when a correction should become a permanent rule.
 - **Freshness and provenance.** Use UTC modification times for local-only edits and the latest Git commit affecting a linked file for its audit time. Preserve the origin of a correction or decision when known, such as a PR review link. Prefer OKF-native fields and document any extensions. Reindexing leaves edit times unchanged. A rebase can change Git commit times. A recent edit alone cannot establish accuracy or resolve conflicting claims.
-- **Discovery.** Apply a configurable budget to the whole initial discovery step. Return the full project listing if it fits. Otherwise prioritise the project count. Include filtering or paging guidance when it fits, preserving the selected working directory and memory home. The skill should avoid immediately fetching the entire listing. Continue to load bodies on demand.
+- **Discovery.** Apply a configurable budget to the whole initial discovery step. Return the full project listing if it fits, omitting the optional index path first. Otherwise prioritise the project count. Include filtering or paging guidance when it fits, preserving the selected working directory and memory home. The skill should avoid immediately fetching the entire listing. Continue to load bodies on demand.
 - **Inspection and maintenance.** Show the access mode, index size and available provenance. Omit the old audit scope field. Warn about oversized indexes. Let the skill identify duplicate, conflicting or stale entries and suggest consolidation. An audit alone must leave memories untouched.
 
 ### 12.2. Determine access by task ownership

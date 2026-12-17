@@ -39,10 +39,14 @@ class Project:
 
 def project_roots(cwd: Path) -> list[Path]:
     """Keep Git and directory discovery inside the same search boundary."""
-    ceilings = os.environ.get("GIT_CEILING_DIRECTORIES", "").split(os.pathsep)
+    ceilings = {
+        Path(entry).resolve()
+        for entry in os.environ.get("GIT_CEILING_DIRECTORIES", "").split(os.pathsep)
+        if os.path.isabs(entry)
+    }
     roots = [cwd]
     for parent in cwd.parents:
-        if str(parent) in ceilings:
+        if parent in ceilings:
             break
         roots.append(parent)
     return roots
