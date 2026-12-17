@@ -43,7 +43,7 @@ Start a fresh session. If the skill is missing from the skill selector, check th
 
 Use a private task home and install the CLI, skill and instruction in the cloud environment. Each independent task needs its own memory checkout. For Git access, use the environment's configured authentication. Check that the running task can fetch from and push to the private memory repository. Access to the source project alone may be insufficient. See [Codex Cloud environments](https://learn.chatgpt.com/docs/environments/cloud-environments).
 
-1. During setup, before enabling the restricted task role, [link the project](../../README.md#configure-a-real-task) from its source checkout. Linking immediately publishes existing project concepts. Use a disposable memory remote and synthetic memories for testing.
+1. During setup, before enabling the restricted task role, [link the project](../../README.md#link-a-project) from its source checkout. Linking immediately publishes existing project concepts. Use a disposable memory remote and synthetic memories for testing.
 2. Set `AGENT_MEMORY_ROLE=cloud` in the task environment. Set `AGENT_MEMORY_PROJECT` to the linked key, such as `rdflib`. Use `AGENT_MEMORY_MODE=read-only` for local inspection without refresh or publication.
 3. Before the workspace expires, check `agent-memory sync status` and report pending commits or conflicts. A local commit in a disposable workspace can be lost.
 

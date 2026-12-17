@@ -92,9 +92,42 @@ Set `AGENT_MEMORY_MODE` to `read-write` (default), `read-only` (use the current 
 
 ## Optional Git sync
 
-Use one dedicated private memory repository for your projects. Each linked checkout maps its local ID to a portable directory such as `projects/rdflib/`. Linked worktrees inherit that mapping. Other clones must opt in separately. Global memories, the local registry and machine-specific IDs stay local.
+**Run `agent-memory project link` inside the project whose memories you want to share, or pass its path with `--cwd`.** The folder name you give the command chooses where those memories go in your private memory repository.
 
-**Linking immediately exchanges existing project concepts.** Review their complete contents before linking. Any private details you put in a concept, including metadata, will travel with it. Anyone with repository read access can read every project. The CLI scopes what it imports and exposes to a task. Each linked checkout gets a persistent sparse memory clone under `memory/projects/<local-id>.clone/`. Local sessions and linked source worktrees share it. Each clone checks out just the selected project. Unpublished commits for another project stay in its own clone. The local OKF index stays outside version control.
+### Configure the memory repository once
+
+Use one dedicated private Git repository for your projects. Start with an empty repository or an existing memory bundle on `main`. Make sure Git can fetch and push. Set `MEMORY_REPOSITORY_URL` to the repository's Git URL without embedded credentials.
+
+Run these commands from any directory, once per memory home. Skip `init` if you already ran it during installation. The `origin` here belongs to agent-memory. Your source repository's Git remotes stay unchanged.
+
+```sh
+agent-memory init
+agent-memory remote add origin "$MEMORY_REPOSITORY_URL"
+```
+
+### Link a project
+
+Suppose your RDFLib checkout is at `~/projects/me/rdflib`. **The current directory selects the local project.** The argument `rdflib` selects the folder `projects/rdflib/` in your memory repository. Running the command inside a different checkout would link that project to the same folder.
+
+**Linking immediately exchanges existing project memories.** Review their contents and metadata first. Anyone with read access to the memory repository can read every project in it. Global memories stay local.
+
+Choose one of these two equivalent ways to link RDFLib.
+
+**From inside the RDFLib checkout** (including a subdirectory)
+
+```sh
+cd ~/projects/me/rdflib && agent-memory project link rdflib
+agent-memory sync status
+```
+
+**From anywhere**, specify the checkout with `--cwd` on each command.
+
+```sh
+agent-memory project link rdflib --cwd ~/projects/me/rdflib
+agent-memory sync status --cwd ~/projects/me/rdflib
+```
+
+Look for `linked: rdflib` in the status output. Linked Git worktrees share this setting. Link each independent clone separately. For a non-Git project, register its root with `agent-memory project init PATH` before linking.
 
 ### Try two independent tasks locally
 
@@ -125,19 +158,11 @@ Run this from the source checkout after `uv sync --locked`. It uses two isolated
 
 ### Checkout identity and task scope
 
+The CLI scopes what it imports and exposes to a task. Each linked checkout gets a persistent sparse memory clone under `memory/projects/<local-id>.clone/`. Local sessions and linked source worktrees share it. Each clone checks out just the selected project. Unpublished commits for another project stay in its own clone. The local OKF index stays outside version control.
+
 The local registry checks the device and inode of the canonical Git common directory or registered non-Git root. Linked projects also record the identity of the local memory directory. This detects many cases where a path is reused. If the directory identity changes, use a fresh memory home or a different checkout path. Keep the old store intact. For a legacy registry without these fields, verify that the checkout and memory directory are the originals before confirming with `agent-memory project init`. For links created by older versions, follow the upgrade procedure below.
 
 Set `AGENT_MEMORY_PROJECT` to the linked remote project key in cloud and scheduled tasks. A home with only one linked project can infer the key. Multiple keys require an explicit selection. Set up and inspect checkout associations outside the restricted task role.
-
-### Configure a real task
-
-Use a dedicated empty repository or the existing memory bundle on `main`. Configure the environment's Git access for fetch and push. Keep credentials out of the remote URL. During setup, with the CLI installed and the target source checkout as the working directory, run the following with your own remote. For non-Git projects, register the root before linking.
-
-```sh
-agent-memory init
-agent-memory remote add origin "$MEMORY_REPOSITORY_URL"
-agent-memory project link rdflib
-```
 
 For independent cloud tasks, set up a private task home and link the project before setting `AGENT_MEMORY_ROLE=cloud`. For scheduled tasks use `AGENT_MEMORY_ROLE=scheduled` with an explicit mode. Both roles permit only linked project memory. These declarations guide cooperative agents and cannot enforce filesystem isolation.
 
