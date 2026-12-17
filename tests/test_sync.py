@@ -18,6 +18,14 @@ def inspect(remote, *args):
     return subprocess.check_output(["git", "--git-dir", remote, *args], text=True)
 
 
+def reject_pushes(remote):
+    hook = remote / "hooks" / "pre-receive"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o700)
+    return hook
+
+
 @pytest.fixture
 def task(cli, remote, repo, tmp_path):
     def create(name, key="rdflib", *, link=True):
@@ -217,9 +225,7 @@ def test_failed_push_preserves_pending_and_index_notes(task, remote):
     index = folder / "index.md"
     index.write_text(index.read_text() + "Local notes\n")
     git(remote, "config", "receive.denyNonFastForwards", "true")
-    hook = remote / "hooks" / "pre-receive"
-    hook.write_text("#!/bin/sh\nexit 1\n")
-    hook.chmod(0o700)
+    hook = reject_pushes(remote)
     save(local, "same", "retained", status=1)
     assert "retained" in get(local, "same")
     assert status(local)["pending"] == ["same"]
@@ -576,9 +582,7 @@ def test_post_rebase_index_survives_push_failure(task, remote):
     peer = task("peer")
     peer("remove", "one", "--scope", "project")
     save(peer, "two", "second")
-    hook = remote / "hooks" / "pre-receive"
-    hook.write_text("#!/bin/sh\nexit 1\n")
-    hook.chmod(0o700)
+    reject_pushes(remote)
     save(owner, "local", "pending", status=1)
     result = owner("bootstrap", "--role", "primary").stdout
     assert "one.md" not in result and "two.md" in result and "local.md" in result
