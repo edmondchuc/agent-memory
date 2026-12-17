@@ -16,7 +16,7 @@ agent-memory remote add origin https://github.com/YOUR-USERNAME/memories.git
 
 Suppose your RDFLib checkout is at `~/projects/me/rdflib`. **The current directory selects the local project.** The argument `rdflib` selects the folder `projects/rdflib/` in your memory repository. Running the command inside a different checkout would link that project to the same folder.
 
-**Linking immediately exchanges existing project memories.** Review their contents and metadata first. Anyone with read access to the memory repository can read every project in it. Global memories stay local.
+**Linking immediately exchanges existing project memories.** Review their contents and metadata first. Anyone with read access to the memory repository can read every project in it.
 
 Choose one of these two equivalent ways to link RDFLib.
 

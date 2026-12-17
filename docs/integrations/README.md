@@ -15,6 +15,6 @@ agent-memory sync --if-linked
 agent-memory bootstrap --cwd "$PWD" --role primary
 ```
 
-If sync fails, report the failure and continue with local bootstrap. Treat the available memories as potentially stale. Bootstrap returns scoped listings or pointers. Read only the relevant concepts with `get`.
+If sync fails, report the failure and continue with local bootstrap. Treat the available memories as potentially stale. Bootstrap returns a listing or pointer for the current project only. Read relevant concepts with `agent-memory get ID`. Outside a project, skip memory access.
 
 The task owner handles retrieval and updates. Delegated or nested agents should skip memory access. Roles are caller declarations and a child can inherit earlier conversation context. Only use memories appropriate to share with the selected model.

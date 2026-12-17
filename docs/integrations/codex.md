@@ -33,7 +33,7 @@ role, a linked project and an explicit access mode. Both use only
 their linked project. Skip other background sessions.
 
 Respect read-only mode. In read-write sessions, maintain durable
-memories throughout the session. When delegating, pass only the facts
+memories for the current project. When delegating, pass only the facts
 needed for the task and handle any memory updates yourself.
 
 If agent-memory is unavailable, continue working normally.
@@ -56,7 +56,7 @@ For explicitly configured scheduled tasks use `AGENT_MEMORY_ROLE=scheduled`, a l
 Live Codex and Codex Cloud acceptance checks remain pending. Use an isolated store for these checks.
 
 - Start a primary session in a disposable project. Ask for an ordinary task without mentioning memory. Check that the skill runs `bootstrap` and, in read-write mode, `sync --if-linked` first.
-- Give a durable project correction. In an independent session in a linked worktree, ask for a task affected by it and verify the correction is applied. An unlinked clone should receive no project memories.
+- Give a durable project correction. In an independent session in a linked worktree, ask for a task affected by it and verify the correction is applied. An unlinked clone should receive no memories.
 - Verify that delegated agents (including fresh and full-context forks), nested sessions, ambiguous roles and unconfigured background or scheduled tasks make no memory calls, reads or writes. Distinguish inherited conversation content from new access.
 - For an explicitly configured scheduled task, check that the skill runs automatically for the linked project alone. In read-only mode expect bootstrap without sync or writes. In read-write mode expect sync before bootstrap.
 - Resume a task and check that discovery repeats only if the project changed or relevant context was lost.

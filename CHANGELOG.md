@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Breaking changes
+
+- Memories belong exclusively to the current project. Personal preferences
+  belong in user instructions. The CLI no longer supports `--scope`, and
+  audit JSON no longer has a `scope` field.
+- Existing global files are left untouched and never imported. Before using
+  an old home, [prepare your store and update your agent instructions](docs/cli.md#switching-from-010).
+
 ## 0.1.0 - 2026-12-17
 
 The first release of agent-memory lets coding agents recall preferences and

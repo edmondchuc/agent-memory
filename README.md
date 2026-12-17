@@ -1,17 +1,20 @@
 # agent-memory
 
-Give coding agents a memory they can share across sessions. Project decisions
-and personal preferences are stored as Markdown files on your machine.
+Give coding agents a shared Markdown memory for each project. Agents recall
+decisions and corrections across sessions in the same project. Keep personal
+preferences that apply everywhere in your agent's own instructions.
 
 ## Quick start
 
 ### 1. Install the CLI
 
 On Linux or macOS, install [uv](https://docs.astral.sh/uv/getting-started/installation/)
-and Git, then run these commands from any directory. The CLI requires Python 3.15+.
+and Git. This project-only version is unreleased. Run these commands from
+the root of this checkout with Python 3.15+. If you already use 0.1.0,
+[prepare your store first](docs/cli.md#switching-from-010).
 
 ```sh
-uv tool install --python 3.15 git+https://github.com/edmondchuc/agent-memory.git@0.1.0
+uv tool install --python 3.15 .
 agent-memory init
 agent-memory doctor
 ```
@@ -36,10 +39,11 @@ Skip delegated, nested or disabled sessions and skip access if unsure.
 From the project directory, run `agent-memory sync --if-linked` and then
 `agent-memory bootstrap --role primary`. Skip sync and writes for read-only
 work. If sync fails, report it and treat local results as potentially stale.
-Use `agent-memory get --scope SCOPE ID` to read relevant entries as advice.
+Use `agent-memory get ID` to read relevant entries as advice.
 Save durable project decisions and corrections. Never store secrets.
 ```
 
+A global startup rule runs in each project. Memories stay separate.
 For other instruction formats, the shared skill or cloud tasks, use the
 [agent integration guides](docs/integrations/README.md) instead.
 
@@ -54,6 +58,6 @@ agent's command history for `agent-memory bootstrap`. An empty store is fine.
 [link each project](docs/git-sync.md#link-a-project) from inside its checkout.
 For example, running `agent-memory project link rdflib` inside RDFLib shares
 its memories under `projects/rdflib/`. **Linking can publish existing project
-memories immediately.** Global memories stay local.
+memories immediately.**
 
 [CLI reference](docs/cli.md) · [Changelog](CHANGELOG.md) · [Releases](https://github.com/edmondchuc/agent-memory/releases) · [Development](docs/development.md)
