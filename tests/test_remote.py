@@ -6,7 +6,8 @@ from conftest import git
 
 from agent_memory import okf
 from agent_memory.files import StoreError
-from agent_memory.remote import Rejected, Remote, location
+from agent_memory.git import Rejected, location
+from agent_memory.remote import Remote
 
 
 @pytest.fixture

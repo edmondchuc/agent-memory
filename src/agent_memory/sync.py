@@ -6,9 +6,10 @@ from tempfile import TemporaryDirectory
 
 from . import okf
 from .files import StoreError, locked, read, remove, write
+from .git import Rejected, location, project_key
 from .merge import Merge, Snapshot, digest, fingerprints, reconcile
 from .projects import Project, Registry, identity
-from .remote import Rejected, Remote, location, project_key
+from .remote import Remote
 from .store import Store
 
 
