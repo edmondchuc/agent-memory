@@ -2,7 +2,7 @@
 name = "agent-memory"
 version = "0.1.0"
 description = "Local Markdown memory for coding agents"
-readme = "docs/PYPI.md"
+readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Edmond Chuc" }]
@@ -17,7 +17,7 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.sdist]
-only-include = ["src/agent_memory", "docs/PYPI.md", "LICENSE", "pyproject.toml"]
+only-include = ["src/agent_memory", "README.md", "LICENSE", "pyproject.toml"]
 
 [dependency-groups]
 dev = ["pytest>=9", "ruff", "ty"]

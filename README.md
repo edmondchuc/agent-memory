@@ -172,4 +172,4 @@ uv run ty check
 The tests run the installed entry point against temporary stores and real Git repositories. Verify each integration in fresh sessions using its guide. The CLI test suite runs independently of any agent harness.
 
 See [SPEC.md](SPEC.md) for the storage profile, session workflow and acceptance criteria.
-The [release guide](docs/releasing.md) covers building and publishing the CLI to PyPI.
+The [release guide](docs/releasing.md) covers testing, tagging and publishing the CLI on GitHub.
