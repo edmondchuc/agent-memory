@@ -91,7 +91,6 @@ def audit(
         )
         similar[" ".join(body.split())].append(name)
     return {
-        "scope": "project",
         "mode": mode,
         "index": None if hidden else str(folder / "index.md"),
         "index_bytes": index_bytes,

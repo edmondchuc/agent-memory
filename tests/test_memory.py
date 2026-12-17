@@ -378,10 +378,10 @@ def test_no_project_no_memory(cli, home, add):
     assert snapshot(home) == before
 
 
-def test_old_global_commands_cannot_target_current_project(cli, add, home):
+@pytest.mark.parametrize("scope", ["global", "project"])
+def test_scope_flag_is_rejected_before_store_access(cli, add, home, scope):
     init_project(cli)
     add()
-    assert "Private details" in cli("get", "--scope", "project", "style").stdout
     before = snapshot(home)
     for args in (
         ("list",),
@@ -402,11 +402,11 @@ def test_old_global_commands_cannot_target_current_project(cli, add, home):
             "private",
         ),
     ):
-        assert "--scope" in cli(*args, "--scope", "global", status=2).stderr
+        assert "--scope" in cli(*args, "--scope", scope, status=2).stderr
     assert snapshot(home) == before
 
 
-def test_upgrade_ignores_and_preserves_retired_global_files(cli, home, add):
+def test_global_directory_is_unregistered_and_never_discovered(cli, home, add):
     folder = init_project(cli)
     add()
     bundle = home / "memory"
@@ -425,7 +425,7 @@ def test_upgrade_ignores_and_preserves_retired_global_files(cli, home, add):
     (old / "style.md").write_text(
         (folder / "style.md").read_text().replace("Private details", "Personal")
     )
-    (old / "broken.md").write_bytes(b"\\xff")
+    (old / "broken.md").write_bytes(b"\xff")
     legacy = snapshot(old)
     before = snapshot(home)
     data = json.loads(cli("bootstrap", "--role", "primary", "--json").stdout)
@@ -433,14 +433,13 @@ def test_upgrade_ignores_and_preserves_retired_global_files(cli, home, add):
     assert "Personal" not in data["project"]["entries"]
     assert "Private details" in cli("get", "style").stdout
     assert snapshot(home) == before
+    assert "unregistered directory" in cli("doctor", status=1).stderr
     cli("init")
+    cli("reindex")
     assert "global/index.md" not in root.read_text()
     assert "Keep these handwritten notes." in root.read_text()
     assert snapshot(old) == legacy
-    upgraded = snapshot(home)
-    cli("doctor")
-    cli("validate")
-    cli("init")
-    cli("reindex")
-    assert snapshot(home) == upgraded
     assert "Personal" not in cli("audit", "--json").stdout
+    assert "unregistered directory" in cli("validate", status=1).stderr
+    old.rename(home / "archived")
+    cli("doctor")

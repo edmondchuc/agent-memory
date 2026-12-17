@@ -52,7 +52,7 @@ The storage root defaults to `~/.agents/agent-memory/` and is configurable. The 
 
 Every memory belongs to one resolved project. Use a flat directory per project and store the type in OKF frontmatter. Filename prefixes are optional. Bootstrap exposes only the current project, never the all-project index. Keep cross-project preferences in the agent's user instructions. An instruction that applies to every project does not share learned memories between projects.
 
-Fresh homes create only the root and projects indexes. On upgrade from 0.1.0, run `init` to remove the generated link to `memory/global/` from the root index. Preserve handwritten text, project identities and local and linked memories. Leave existing files in that retired directory untouched. Ignore their contents during discovery, validation, reindexing and sync, even before the upgrade step. Never copy them into a project automatically. Store-wide administration such as validation and reindexing still covers all registered projects.
+Fresh homes create only the root and projects indexes. The 0.1.0 global directory is unsupported. Treat it like any other unregistered directory during validation. Never import, delete, publish or surface its entries. Use a fresh home, or move that directory outside the bundle and run `reindex` to refresh generated links. Preserve handwritten text and project identities. Store-wide administration such as validation and reindexing still covers all registered projects.
 
 ## 4. Memory concepts
 
@@ -104,7 +104,7 @@ Install from GitHub with `uv tool install --python 3.15 git+https://github.com/e
 
 The package version comes from `pyproject.toml`. Each [GitHub release](docs/releasing.md) uses that exact version as the annotated Git tag and release title, for example `0.1.0`. Publish manually with the version entry from [CHANGELOG.md](CHANGELOG.md) and attach the wheel and Python source distribution built from the tagged commit. Verify both packages in isolated tool environments before publication.
 
-Resolve the project from the working directory or `--cwd` for every memory command. The six commands from `list` through `remove` still accept `--scope project` for compatibility with 0.1.0. Reject `--scope global` with a usage error before any store access. Do not reinterpret a legacy global write as a project write. IDs are 1–120 lowercase ASCII letters, digits, hyphens or underscores, starting with a letter or digit. Omit the file extension. The IDs `index` and `log` are reserved. Use `--body -` for stdin. The memory profile requires a non-empty type, title, description and body.
+Resolve the project from the working directory or `--cwd` for every memory command. There is no scope selector. Reject any `--scope` argument as a usage error before accessing the store. IDs are 1–120 lowercase ASCII letters, digits, hyphens or underscores, starting with a letter or digit. Omit the file extension. The IDs `index` and `log` are reserved. Use `--body -` for stdin. The memory profile requires a non-empty type, title, description and body.
 
 `--home` overrides `AGENT_MEMORY_HOME`, which overrides the default location. `--cwd` selects a working directory. Commands accept `--json`. Exit codes are 0 for success, 1 for operational errors and 2 for usage errors. Bootstrap returns success with a warning for unavailable memory and returns no memories. The JSON result is either an object with a single `project` key or `{}`. It emits no memories unless the caller declares an eligible task role. Bootstrap budgets the JSON output at 4,096 UTF-8 bytes by default. Use `--budget` or `AGENT_MEMORY_BUDGET` to change it. Oversized listings fall back to counts and paging hints as space allows.
 
@@ -116,7 +116,7 @@ Removal deletes the requested local concept and its managed index entry. The CLI
 
 ## 6. Project identity
 
-Project memory belongs to a checkout and its linked Git worktrees. Global memories remain separate. Independent clones have different identities even when they share a remote URL.
+Project memory belongs to a checkout and its linked Git worktrees. Independent clones have different identities even when they share a remote URL.
 
 For Git projects, run `git rev-parse --path-format=absolute --git-common-dir` from the requested working directory. Canonicalise the returned path and hash it with SHA-256. Combine a readable label derived from the common directory with the first 16 hexadecimal characters of the digest. Check for collisions before sharing a store. The repository root, subdirectories, branches and all linked worktrees must resolve identically.
 
@@ -171,7 +171,7 @@ Local-first by default; no automatic upload or telemetry. Restrict memory direct
 
 - Run the CLI with an isolated memory home and no harness installed. Verify that initialisation, `doctor`, bootstrap and memory operations work. Bootstrap exposes only the matching project listing or pointer allowed by the selected role.
 
-- Test two projects with the same memory ID and an existing 0.1.0 home containing a global entry. Verify project isolation, empty discovery outside projects, rejection of global operations and preservation of the old files after repeated initialisation and reindexing.
+- Test two projects with the same memory ID and an existing 0.1.0 home containing a global entry. Verify project isolation, empty discovery outside projects, rejection of the removed scope option, and diagnostics for unregistered directories. Reindexing must never import or erase their contents.
 
 - Test fresh subagents, background sessions, nested invocations, ambiguous roles and full-context forks. Check for unintended bootstrap calls, reads and writes. Document any failures of the best-effort rule separately from context inherited through forks.
 
@@ -191,7 +191,7 @@ Start with personal use. A local checkout and independently assigned cloud tasks
 - **Ownership.** Keep explicit working agreements in project instructions, repeatable procedures in skills and operational controls in configuration. A learned preference remains advisory. Suggest an instruction change when a correction should become a permanent rule.
 - **Freshness and provenance.** Use UTC modification times for local-only edits and the latest Git commit affecting a linked file for its audit time. Preserve the origin of a correction or decision when known, such as a PR review link. Prefer OKF-native fields and document any extensions. Reindexing leaves edit times unchanged. A rebase can change Git commit times. A recent edit alone cannot establish accuracy or resolve conflicting claims.
 - **Discovery.** Apply a configurable budget to the whole initial discovery step. Return the full project listing if it fits. Otherwise prioritise the project count. Include filtering or paging guidance when it fits. The skill should avoid immediately fetching the entire listing. Continue to load bodies on demand.
-- **Inspection and maintenance.** Keep the `scope` field set to `project` in audit output. Show the access mode, index size and available provenance. Warn about oversized indexes. Let the skill identify duplicate, conflicting or stale entries and suggest consolidation. An audit alone must leave memories untouched.
+- **Inspection and maintenance.** Show the access mode, index size and available provenance. Omit the old audit scope field. Warn about oversized indexes. Let the skill identify duplicate, conflicting or stale entries and suggest consolidation. An audit alone must leave memories untouched.
 
 ### 12.2. Determine access by task ownership
 

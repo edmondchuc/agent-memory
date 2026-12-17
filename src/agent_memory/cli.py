@@ -98,8 +98,6 @@ def parser() -> argparse.ArgumentParser:
         child = commands.add_parser(
             command, parents=[common], help=f"{command} project memories"
         )
-        # Accept existing project scripts without redirecting old global writes.
-        child.add_argument("--scope", choices=("project",), help=argparse.SUPPRESS)
         if command == "list":
             child.add_argument("--limit", type=int)
             child.add_argument("--offset", type=int, default=0)

@@ -67,8 +67,7 @@ class Store:
             self.registry.save()
         for folder, update in plans.items():
             directory(folder)
-            # Refresh the generated root links on upgrade from 0.1.0.
-            if folder == self.bundle or reindex or update.previous is None:
+            if reindex or update.previous is None:
                 update.save()
 
     def provision(self, project: Project, *, confirm: bool = False) -> Path:
@@ -174,9 +173,7 @@ class Store:
             path = folder / "index.md"
             if update.previous != update.text:
                 errors.append(f"missing or stale index: {path}")
-        # Existing global directories are retired. Never scan their contents.
-        retired = self.bundle / "global"
-        allowed = {*expected, retired}
+        allowed = set(expected)
         for key in self.registry.projects:
             if self.registry.native(key):
                 allowed.update((self.projects / key, self.registry.checkout(key)))
@@ -199,8 +196,6 @@ class Store:
                         self.bundle
                     ):
                         errors.append(f"unsafe link in {path}: {link}")
-                        continue
-                    if candidate.is_relative_to(retired):
                         continue
                     check(candidate)
                     if not candidate.exists():

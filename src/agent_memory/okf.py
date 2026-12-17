@@ -131,7 +131,7 @@ def concepts(folder: Path) -> dict[str, str]:
     for path in folder.iterdir() if folder.exists() else ():
         check(path)
         if path.is_dir():
-            raise StoreError(f"unexpected directory in flat scope: {path}")
+            raise StoreError(f"unexpected directory in project memory: {path}")
         if path.suffix != ".md" or path.stem in RESERVED:
             continue
         concept_path(folder, path.stem)

@@ -83,7 +83,7 @@ def test_discovery_and_audit(cli, add, home, repo):
     )
     before = {p: p.stat().st_mtime_ns for p in home.rglob("*")}
     report = json.loads(cli("audit", "--json", AGENT_MEMORY_BUDGET="64").stdout)
-    assert report["scope"] == "project"
+    assert "scope" not in report
     assert report["possible_duplicates"] == [["a", "b", "c"]]
     assert report["memories"][0]["stale"] and report["oversized"]
     assert all(p.stat().st_mtime_ns == mtime for p, mtime in before.items())
