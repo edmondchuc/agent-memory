@@ -1,6 +1,8 @@
 # agent-memory
 
-A local Markdown memory store for coding agents. The CLI works on its own. Codex can discover the store through a user-installed skill and a short global instruction. No plugin, hook, remote service or model call is required by the CLI.
+A local-first Markdown memory store for coding agents. Use the CLI directly or connect it to an agent that can run shell commands. Agents using the same memory home and project can share decisions and corrections across sessions, even when they use different harnesses.
+
+Local use requires no plugin, hook, remote service or model call. [Git sync](#optional-git-sync) is optional and enabled per project.
 
 ## Try it locally
 
@@ -22,22 +24,34 @@ uv sync --locked
 
 Git projects share memory across the checkout and its linked worktrees. A separate clone or a new canonical location gets its own identity. Outside Git, register a root with `agent-memory project init PATH` before saving project memories. The closest registered ancestor wins. Check the current selection with `agent-memory project resolve`.
 
-## Install for Codex
+## Install the CLI
 
-1. From the repository root run `uv tool install .` and confirm that `agent-memory --help` works in your shell.
-2. Run `agent-memory init`. The default store is `~/.agents/agent-memory/`. Set `AGENT_MEMORY_HOME` consistently for both your shell and Codex to change it, or use `--home PATH` per command. Ensure the store is writable under your Codex permissions.
-3. Install the [skill](skills/agent-memory/SKILL.md) at `~/.agents/skills/agent-memory/SKILL.md`. For a new installation, use the commands below. They stop if that skill directory already exists.
+From the repository root, run the following once with Python 3.15+ and `uv` on Linux or macOS.
 
-   ```sh
-   mkdir -p ~/.agents/skills
-   mkdir ~/.agents/skills/agent-memory && cp skills/agent-memory/SKILL.md ~/.agents/skills/agent-memory/
-   ```
+```sh
+uv tool install .
+agent-memory --help
+agent-memory init
+agent-memory doctor
+```
 
-4. Add the [global instruction in section 8](SPEC.md#8-codex-setup-and-session-behaviour) to the effective Codex home instructions. Leave existing rules in place. Run `agent-memory doctor` and start a fresh interactive session.
+The default memory home is `~/.agents/agent-memory/`. Set `AGENT_MEMORY_HOME` in each environment that should share the store, or pass `--home PATH` per command. Give each agent only the access it needs.
 
-`doctor` checks the store and looks for the skill file and a mention of agent-memory in global instructions. It cannot establish whether Codex followed the rule. The CLI accepts the caller's role declaration. An agent can miss the instruction, and a fork can inherit earlier context. Only use memories appropriate to send to the selected model.
+`agent-memory doctor --json` reports the selected home, Python version, Git executable path (or `null`), access mode and store validation errors. It runs locally without reading agent configuration. The former `skill_installed` and `rule_detected` fields have been removed. Uninstalling the CLI with `uv tool uninstall agent-memory` leaves your memories intact.
 
-To uninstall, remove the added rule and skill and run `uv tool uninstall agent-memory`. The memory directory is independent of those files.
+## Connect an agent
+
+See the [integration guides](docs/integrations/README.md) for setup and verification. If your agent supports skills, install the [shared skill](skills/agent-memory/SKILL.md) using its normal mechanism. Otherwise, use the same workflow from the agent's instructions or call the CLI directly.
+
+To discover memories from a primary local session, run this command in the target project.
+
+```sh
+agent-memory bootstrap --cwd "$PWD" --role primary
+```
+
+In read-write sessions, run `agent-memory sync --if-linked` before bootstrap if you want to exchange pending changes. Skip sync for read-only inspection. Bootstrap returns scoped listings or pointers. Read only the relevant concepts with `get`.
+
+The task owner handles retrieval and updates. Delegated or nested agents should skip memory access. Roles are caller declarations and a child can inherit earlier conversation context. Only use memories appropriate to share with the selected model.
 
 ## Manage memories
 
@@ -114,7 +128,7 @@ agent-memory remote add origin "$MEMORY_REPOSITORY_URL"
 agent-memory project link rdflib
 ```
 
-For Codex Cloud, perform setup in a private task home before setting `AGENT_MEMORY_ROLE=cloud` for the task. Ensure each independent task has a fresh project link or a matching store and registry. Install the skill and global instruction as above. The cloud role permits only linked project memory. For scheduled tasks use `AGENT_MEMORY_ROLE=scheduled` with an explicit mode. Delegated or nested sessions must skip access. These declarations guide cooperative agents and cannot enforce filesystem isolation.
+For independent cloud tasks, set up a private task home and link the project before setting `AGENT_MEMORY_ROLE=cloud`. For scheduled tasks use `AGENT_MEMORY_ROLE=scheduled` with an explicit mode. Both roles permit only linked project memory. These declarations guide cooperative agents and cannot enforce filesystem isolation.
 
 ### Refresh and publish
 
@@ -150,6 +164,6 @@ uv run ruff format --check .
 uv run ty check
 ```
 
-The tests run the installed entry point against temporary stores and real Git repositories. For the remaining Codex acceptance checks, use a disposable project and an isolated store. Start a primary session without mentioning memory and check that bootstrap runs. Give a durable project correction. In an independent session in a linked worktree, request a task affected by the correction and verify that the agent applies it. Repeat in a separate clone and verify the correction is absent. Check the CLI calls in delegated, nested, background and resumed sessions separately from any inherited conversation text.
+The tests run the installed entry point against temporary stores and real Git repositories. Verify each integration in fresh sessions using its guide. The CLI test suite runs independently of any agent harness.
 
 See [SPEC.md](SPEC.md) for the storage profile, setup rule and acceptance criteria.
