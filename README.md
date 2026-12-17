@@ -9,12 +9,12 @@ preferences that apply everywhere in your agent's own instructions.
 ### 1. Install the CLI
 
 On Linux or macOS, install [uv](https://docs.astral.sh/uv/getting-started/installation/)
-and Git. This project-only version is unreleased. Run these commands from
-the root of this checkout with Python 3.15+. If you already use 0.1.0,
-[prepare your store first](docs/cli.md#switching-from-010).
+and Git. The CLI requires Python 3.15+. If you already use 0.1.0,
+[follow the upgrade steps](docs/cli.md#switching-from-010).
+For a new installation, run these commands from any directory.
 
 ```sh
-uv tool install --python 3.15 .
+uv tool install --python 3.15 git+https://github.com/edmondchuc/agent-memory.git@0.2.0
 agent-memory init
 agent-memory doctor
 ```

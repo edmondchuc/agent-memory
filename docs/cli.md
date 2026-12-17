@@ -12,7 +12,13 @@ Bootstrap returns no entries outside a project. Memory commands such as `add` an
 
 ## Switching from 0.1.0
 
-Stop clients using 0.1.0 and back up the memory home, including unpublished Git commits. Install the new CLI from the root of this checkout with `uv tool install --reinstall --python 3.15 .`. Then choose a memory home.
+Stop clients using 0.1.0 and back up the memory home, including unpublished Git commits. Upgrade the CLI from any directory.
+
+```sh
+uv tool install --reinstall --python 3.15 git+https://github.com/edmondchuc/agent-memory.git@0.2.0
+```
+
+Choose a memory home.
 
 - **Existing projects** — Move the old `memory/global/` directory outside the memory bundle and keep it as a private backup. Run `agent-memory reindex` to rebuild generated links. Validation flags any remaining global directory as unregistered.
 - **Fresh start** — Set `AGENT_MEMORY_HOME` to a new directory in your shell and agent environment, then run `agent-memory init`. Reconnect any Git projects you want to share in the new home.

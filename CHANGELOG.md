@@ -2,13 +2,46 @@
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-18
+
 ### Breaking changes
 
 - Memories belong exclusively to the current project. Personal preferences
   belong in user instructions. The CLI no longer supports `--scope`, and
   audit JSON no longer has a `scope` field.
-- Existing global files are left untouched and never imported. Before using
-  an old home, [prepare your store and update your agent instructions](docs/cli.md#switching-from-010).
+- Outside a Git checkout or registered directory, bootstrap returns no
+  memories. Register a non-Git project with `agent-memory project init PATH`.
+
+### Upgrading from 0.1.0
+
+Stop old clients and back up your memory home. Follow the
+[upgrade guide](https://github.com/edmondchuc/agent-memory/blob/0.2.0/docs/cli.md#switching-from-010)
+to reinstall the CLI. To keep your existing projects, move `memory/global/`
+outside the memory bundle, then run `agent-memory reindex` and
+`agent-memory doctor`. The CLI leaves old global files untouched and never
+imports them.
+
+Update startup instructions to use `agent-memory get ID`. Remove
+`--scope project` from scripts and retire global commands.
+
+### Improvements
+
+- Project discovery respects Git search boundaries. Linking and reading
+  memories check that the selected project stays the same during the operation.
+- Bootstrap keeps the full project listing when it fits without the index path.
+
+### New installation
+
+On Linux or macOS with Git and [uv](https://docs.astral.sh/uv/), run
+
+```sh
+uv tool install --python 3.15 git+https://github.com/edmondchuc/agent-memory.git@0.2.0
+agent-memory init
+agent-memory doctor
+```
+
+Follow the [quick start](https://github.com/edmondchuc/agent-memory/blob/0.2.0/README.md#2-tell-your-agent-to-use-memory)
+to tell your agent when to use memory.
 
 ## 0.1.0 - 2026-12-17
 
