@@ -51,7 +51,7 @@ def parser() -> argparse.ArgumentParser:
         ("init", "create missing store files"),
         ("validate", "check metadata, paths and indexes"),
         ("reindex", "rebuild generated index sections"),
-        ("doctor", "check local setup"),
+        ("doctor", "check the local runtime and memory store"),
     ]:
         commands.add_parser(command, parents=[common], help=description)
     project = commands.add_parser(
@@ -123,17 +123,10 @@ def parser() -> argparse.ArgumentParser:
 
 
 def diagnostics(home: Path) -> dict:
-    codex = Path(os.environ.get("CODEX_HOME", "~/.codex")).expanduser()
-    rule = codex / "AGENTS.override.md"
-    if not rule.is_file() or not read(rule).strip():
-        rule = codex / "AGENTS.md"
-    skill = Path.home() / ".agents/skills/agent-memory/SKILL.md"
     info = {
         "home": str(home),
         "python": sys.version.split()[0],
         "git": shutil.which("git"),
-        "skill_installed": skill.is_file(),
-        "rule_detected": rule.is_file() and "agent-memory" in read(rule),
     }
     try:
         info["errors"] = Store(home).validate()

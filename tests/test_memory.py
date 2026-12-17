@@ -197,19 +197,32 @@ def test_invalid_registry_fails_closed(cli, home, add):
     assert snapshot(home) == before
 
 
-def test_override_and_custom_home(cli, tmp_path, home):
+def test_doctor_reports_only_runtime_and_store_health(cli, tmp_path, home):
+    import shutil
+    import sys
+
     custom = tmp_path / "separate"
     cli("--home", custom, "init")
+    before = snapshot(custom)
+    result = cli("doctor", "--home", custom, "--json", AGENT_MEMORY_MODE="read-only")
+    assert json.loads(result.stdout) == {
+        "home": str(custom),
+        "python": sys.version.split()[0],
+        "git": shutil.which("git"),
+        "mode": "read-only",
+        "errors": [],
+    }
     assert not home.exists()
-    codex = tmp_path / ".codex"
-    codex.mkdir()
-    (codex / "AGENTS.md").write_text("Use agent-memory")
-    (codex / "AGENTS.override.md").write_text("Other instructions")
-    info = json.loads(cli("doctor", "--home", custom, "--json").stdout)
-    assert not info["rule_detected"]
-    assert info["home"] == str(custom)
-    (codex / "AGENTS.override.md").write_text("")
-    assert json.loads(cli("doctor", "--home", custom, "--json").stdout)["rule_detected"]
+    assert snapshot(custom) == before
+
+
+def test_doctor_works_without_git_or_a_user_home(cli, tmp_path):
+    cli("init")
+    missing = tmp_path / "no-user-home"
+    info = json.loads(cli("doctor", "--json", HOME=str(missing), PATH="").stdout)
+    assert info["git"] is None
+    assert not info["errors"]
+    assert not missing.exists()
 
 
 def test_provenance_and_substantive_updates(cli, home):

@@ -32,7 +32,6 @@ def cli(tmp_path, home):
                 },
                 "AGENT_MEMORY_HOME": str(home),
                 "HOME": str(tmp_path),
-                "CODEX_HOME": str(tmp_path / ".codex"),
                 "GIT_CEILING_DIRECTORIES": str(tmp_path.parent),
                 **env,
             },
