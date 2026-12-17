@@ -685,3 +685,40 @@ def test_linked_read_rechecks_store_after_lock(task, tmp_path, monkeypatch, comm
     args = cli.parser().parse_args([command, "same"] if command == "get" else [command])
     with pytest.raises(StoreError, match="missing or replaced linked store"):
         cli.run(args, tmp_path / "owner-home", tmp_path / "owner", command)
+
+
+@pytest.mark.parametrize("command", ["get", "update", "sync status"])
+def test_removed_registration_while_waiting_blocks_access(
+    task, tmp_path, monkeypatch, command
+):
+    from contextlib import contextmanager
+
+    from agent_memory import cli
+    from agent_memory.files import StoreError
+
+    owner = task("owner")
+    save(owner, "same", "original")
+    home = tmp_path / "owner-home"
+    config = home / "config.json"
+    original = cli.locked
+
+    @contextmanager
+    def unregister_before_lock(path):
+        if path != home:
+            data = json.loads(config.read_text())
+            data["projects"].clear()
+            config.write_text(json.dumps(data))
+        with original(path):
+            yield
+
+    monkeypatch.setenv("AGENT_MEMORY_ROLE", "cloud")
+    monkeypatch.setenv("AGENT_MEMORY_PROJECT", "rdflib")
+    monkeypatch.setattr(cli, "locked", unregister_before_lock)
+    argv = {
+        "get": ["get", "same"],
+        "update": ["update", "same", "--body", "changed"],
+        "sync status": ["sync", "status"],
+    }
+    args = cli.parser().parse_args(argv[command])
+    with pytest.raises(StoreError, match="project link changed"):
+        cli.run(args, home, tmp_path / "owner", command)

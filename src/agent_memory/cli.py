@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import discovery, migration, okf, sync
 from .files import StoreError, directory, locked, read
-from .projects import Registry
+from .projects import Project, Registry
 from .store import Store
 
 WRITES = {
@@ -150,6 +150,25 @@ def diagnostics(home: Path) -> dict:
     }
 
 
+def recheck_link(
+    store: Store, project: Project, cwd: Path, *, requires_link: bool
+) -> Store:
+    """Revalidate the original binding and task access after waiting for a lock."""
+    current = Store(store.registry.path.parent)
+    before = store.registry.config
+    after = current.registry.config
+    if before["projects"][project.id] != after["projects"].get(
+        project.id
+    ) or before.get("remote") != after.get("remote"):
+        raise StoreError("project link changed while waiting for the checkout")
+    current.registry.task_project = project
+    if requires_link:
+        sync.require_task_project(current, cwd, os.getenv("AGENT_MEMORY_PROJECT"))
+    else:
+        current.project(cwd)
+    return current
+
+
 def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
     mode = os.getenv("AGENT_MEMORY_MODE", "read-write")
     role = os.getenv("AGENT_MEMORY_ROLE", getattr(args, "role", "primary"))
@@ -244,6 +263,9 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
             local.close()
             if command == "sync status":
                 with locked(client.repo.path):
+                    recheck_link(
+                        store, client.project, cwd, requires_link=requires_link
+                    )
                     return client.status()
             return client.exchange()
         if command == "bootstrap":
@@ -256,9 +278,7 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
             folder = store.registry.folder(project.id)
             if store.registry.native(project.id):
                 project_lock.enter_context(locked(store.registry.checkout(project.id)))
-                # The source or linked store may have changed while waiting.
-                store.registry.task_project = project
-                store.project(cwd)
+                store = recheck_link(store, project, cwd, requires_link=requires_link)
             hidden = store.registry.hidden(project.id)
         if command in ("bootstrap", "audit"):
             size = getattr(args, "budget", None) or discovery.budget(
@@ -303,16 +323,7 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
             local.close()
             project_lock.enter_context(locked(client.repo.path))
             local.enter_context(locked(home))
-            store = Store(home)
-            store.registry.task_project = client.project
-            project = store.project(cwd)
-            current = sync.client(store, project)
-            if current is None or (current.url, current.key) != (
-                client.url,
-                client.key,
-            ):
-                raise StoreError("project link changed before saving")
-            client = current
+            store = recheck_link(store, project, cwd, requires_link=requires_link)
             client.check()
         fields = {
             key: vars(args)[key]
