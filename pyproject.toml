@@ -2,7 +2,10 @@
 name = "agent-memory"
 version = "0.1.0"
 description = "Local Markdown memory for coding agents"
-readme = "README.md"
+readme = "docs/PYPI.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Edmond Chuc" }]
 requires-python = ">=3.15"
 dependencies = ["ruamel.yaml>=0.18.10,<0.20"]
 
@@ -10,8 +13,11 @@ dependencies = ["ruamel.yaml>=0.18.10,<0.20"]
 agent-memory = "agent_memory.cli:main"
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.sdist]
+only-include = ["src/agent_memory", "docs/PYPI.md", "LICENSE", "pyproject.toml"]
 
 [dependency-groups]
 dev = ["pytest>=9", "ruff", "ty"]
