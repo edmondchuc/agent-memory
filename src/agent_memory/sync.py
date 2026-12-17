@@ -29,7 +29,7 @@ def binding(store: Store, project: Project) -> dict | None:
 
 
 def require_task_project(store: Store, cwd: Path, selected: str | None) -> None:
-    _, project = store.project(cwd)
+    project = store.project(cwd)
     state = binding(store, project)
     if state is None:
         raise StoreError("cloud or scheduled task requires a linked project")
@@ -99,7 +99,8 @@ def link(home: Path, cwd: Path, key: str) -> None:
         url = store.registry.config.get("remote")
         if not url:
             raise StoreError("configure the memory remote first")
-        folder, project = store.project(cwd)
+        project = store.project(cwd)
+        folder = store.registry.folder(project.id)
         existing = binding(store, project)
         if existing:
             if existing["name"] != key:
@@ -231,8 +232,7 @@ class Sync:
         raise StoreError("sync retry limit reached")
 
 
-def client(store: Store, cwd: Path) -> Sync | None:
-    project = store.registry.resolve(cwd)
+def client(store: Store, project: Project | None) -> Sync | None:
     if not project:
         return None
     state = binding(store, project)

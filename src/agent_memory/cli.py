@@ -236,7 +236,7 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
                 local.close()
                 sync.link(home, cwd, args.key)
                 store = Store(home)
-            client = sync.client(store, cwd)
+            client = sync.client(store, store.registry.resolve(cwd))
             if client is None:
                 if command == "sync status" or (command == "sync" and args.if_linked):
                     return {"linked": False}
@@ -246,16 +246,13 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
                 with locked(client.repo.path):
                     return client.status()
             return client.exchange()
-        if command in ("bootstrap", "audit", "get", "list"):
-            store.require_init()
-            project = store.registry.resolve(cwd)
-            if command == "bootstrap" and (
-                project is None or project.id not in store.registry.projects
-            ):
+        if command == "bootstrap":
+            project = store.find_project(cwd)
+            if project is None or project.id not in store.registry.projects:
                 return {}
-            if project is None:
-                raise StoreError("unregistered project, run agent-memory project init")
-            store.registry.check_store(project.id)
+        else:
+            project = store.project(cwd)
+        if command in ("bootstrap", "audit", "get", "list"):
             folder = store.registry.folder(project.id)
             if store.registry.native(project.id):
                 project_lock.enter_context(locked(store.registry.checkout(project.id)))
@@ -265,7 +262,7 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
                 os.getenv("AGENT_MEMORY_BUDGET", "4096")
             )
             if command == "audit":
-                client = sync.client(store, cwd)
+                client = sync.client(store, project)
                 return discovery.audit(
                     folder,
                     mode,
@@ -296,7 +293,7 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
             if store.registry.native(project.id):
                 okf.check_markers(text)
             return {"content": text}
-        client = sync.client(store, cwd)
+        client = sync.client(store, project)
         if client:
             # Serialise the local change with its publication. Always drop
             # the home lock before waiting for an in-progress exchange.
@@ -305,7 +302,8 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
             local.enter_context(locked(home))
             store = Store(home)
             store.registry.task_project = client.project
-            current = sync.client(store, cwd)
+            project = store.project(cwd)
+            current = sync.client(store, project)
             if current is None or (current.url, current.key) != (
                 client.url,
                 client.key,
@@ -320,7 +318,7 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
         }
         path = store.mutate(
             command,
-            cwd,
+            project,
             args.id,
             fields,
             body,

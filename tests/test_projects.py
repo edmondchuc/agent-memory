@@ -192,3 +192,31 @@ def test_discovery_ceiling_blocks_reads_and_writes(cli, add, repo, tmp_path, git
             cli("update", name, "--body", "wrong project", **env, status=1)
     assert "Private details" in cli("get", "outer").stdout
     assert "Private details" in cli("get", "inner", cwd=repo).stdout
+
+
+def test_local_edit_uses_one_project_when_cwd_alias_changes(
+    cli, add, home, repo, tmp_path, monkeypatch
+):
+    from agent_memory import cli as commands
+    from agent_memory.projects import Registry
+
+    cli("init")
+    cli("project", "init", tmp_path)
+    add()
+    add(cwd=repo)
+    alias = tmp_path / "current"
+    alias.symlink_to(repo)
+    original = Registry.resolve
+
+    def redirect(self, path):
+        project = original(self, path)
+        alias.unlink()
+        alias.symlink_to(tmp_path)
+        return project
+
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+    monkeypatch.setattr(Registry, "resolve", redirect)
+    args = commands.parser().parse_args(["update", "style", "--body", "Git only"])
+    commands.run(args, home, alias, "update")
+    assert "Git only" in cli("get", "style", cwd=repo).stdout
+    assert "Private details" in cli("get", "style").stdout

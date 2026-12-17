@@ -339,7 +339,8 @@ def local_client(tmp_path):
     from agent_memory.store import Store
     from agent_memory.sync import client
 
-    result = client(Store(tmp_path / "owner-home"), tmp_path / "owner")
+    store = Store(tmp_path / "owner-home")
+    result = client(store, store.project(tmp_path / "owner"))
     assert result
     return result
 

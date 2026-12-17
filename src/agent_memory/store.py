@@ -88,24 +88,29 @@ class Store:
         parent.save()
         return folder
 
-    def project(self, cwd: Path) -> tuple[Path, Project]:
+    def find_project(self, cwd: Path) -> Project | None:
         self.require_init()
         project = self.registry.resolve(cwd)
+        if project is not None:
+            self.registry.check_store(project.id)
+        return project
+
+    def project(self, cwd: Path) -> Project:
+        project = self.find_project(cwd)
         if project is None:
             raise StoreError("unregistered project, run agent-memory project init")
-        self.registry.check_store(project.id)
-        return self.registry.folder(project.id), project
+        return project
 
     def mutate(
         self,
         action: str,
-        cwd: Path,
+        project: Project,
         name: str,
         fields: dict[str, str],
         body: str | None,
         origins: list[str],
     ) -> Path:
-        folder, project = self.project(cwd)
+        folder = self.registry.folder(project.id)
         linked = self.registry.native(project.id)
         if self.registry.hidden(project.id):
             raise StoreError(
