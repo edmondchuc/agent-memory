@@ -9,6 +9,17 @@ from .files import StoreError, directory, read, write
 from .git import Git
 
 
+def require_ready(link: dict) -> None:
+    if (
+        "exchange" in link
+        or link["conflicts"]
+        or (not link["revision"] and link["base"])
+    ):
+        raise StoreError(
+            "finish recovery and resolve conflicts with the previous CLI before migrating"
+        )
+
+
 def migrate(url: str) -> dict:
     """Move index prose aside in one normal commit, preserving Git history."""
     with TemporaryDirectory() as temp:

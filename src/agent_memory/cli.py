@@ -213,6 +213,10 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
             url = store.registry.config.get("remote")
             if not url:
                 raise StoreError("configure the memory remote first")
+            for key, record in store.registry.config["projects"].items():
+                if "link" in record and not store.registry.native(key):
+                    migration.require_ready(record["link"])
+                    store.registry.check_store(key)
             local.close()
             return migration.migrate(url)
         if command == "validate":
@@ -239,7 +243,8 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
                 raise StoreError("project is not linked")
             local.close()
             if command == "sync status":
-                return client.status()
+                with locked(client.repo.path):
+                    return client.status()
             return client.exchange()
         if command in ("bootstrap", "audit", "get", "list"):
             project = None
@@ -253,8 +258,8 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
             if project and store.registry.native(project.id):
                 store.registry.check_store(project.id)
                 project_lock.enter_context(locked(store.registry.checkout(project.id)))
-                if command != "bootstrap":
-                    hidden = store.registry.hidden(project.id)
+            if project and command != "bootstrap":
+                hidden = store.registry.hidden(project.id)
         if command in ("bootstrap", "audit"):
             size = getattr(args, "budget", None) or discovery.budget(
                 os.getenv("AGENT_MEMORY_BUDGET", "4096")

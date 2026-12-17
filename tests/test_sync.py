@@ -556,3 +556,15 @@ def test_compatible_line_edits_merge_without_timestamp_conflict(task):
     assert "FIRST" in text and "LAST" in text and "at:" not in text
     audit = json.loads(owner("audit", "--scope", "project", "--json").stdout)
     assert audit["memories"][0]["modified"]
+
+
+def test_emptied_store_never_becomes_a_mass_deletion(task, remote):
+    owner = task("owner")
+    save(owner, "same", "important")
+    folder = Path(json.loads(owner("project", "resolve", "--json").stdout)["path"])
+    (folder / "index.md").unlink()
+    (folder / "same.md").unlink()
+    for args in [("sync",), ("init",), ("reindex",), ("project", "init")]:
+        owner(*args, status=1)
+    save(owner, "new", "blocked", status=1)
+    assert "important" in inspect(remote, "show", "main:projects/rdflib/same.md")

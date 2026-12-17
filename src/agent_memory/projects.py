@@ -174,7 +174,10 @@ class Registry:
             if busy(path):
                 raise StoreError("unfinished Git operation in memory checkout")
             return conflicts(path)
-        return set()
+        legacy = self.config["projects"].get(key, {}).get("link", {})
+        if "exchange" in legacy:
+            raise StoreError("recover the interrupted legacy exchange before reading")
+        return set(legacy.get("conflicts", {}))
 
     def check_store(self, key: str, *, confirm: bool = False) -> None:
         if self.native(key):
@@ -190,9 +193,8 @@ class Registry:
                     raise StoreError(
                         "missing or replaced linked store, restore it before syncing"
                     )
-            return
         if "link" in self.config["projects"].get(key, {}):
-            folder = self.projects_dir / key
+            folder = self.folder(key)
             index = folder / "index.md"
             check(index)
             if not index.is_file():

@@ -111,3 +111,32 @@ def test_legacy_checkout_replays_unpublished_edits_and_keeps_original(
     git(work, "pull", "--ff-only")
     assert (work / "projects/one/test.md").read_text() == edited
     cli("validate")
+
+
+def test_legacy_conflicts_block_migration_and_discovery(cli, home, tmp_path, repo):
+    import json
+
+    from agent_memory.projects import identity
+
+    remote, work = legacy_remote(tmp_path)
+    cli("init")
+    cli("remote", "add", "origin", remote)
+    resolved = json.loads(cli("project", "init", repo, "--json").stdout)
+    folder = Path(resolved["path"])
+    (folder / "test.md").write_bytes((work / "projects/one/test.md").read_bytes())
+    cli("reindex")
+    registry = home / "config.json"
+    data = json.loads(registry.read_text())
+    data["projects"][resolved["project"]]["link"] = {
+        "name": "one",
+        "revision": None,
+        "identity": identity(folder),
+        "base": {},
+        "conflicts": {"test": "f" * 64},
+    }
+    registry.write_text(json.dumps(data))
+    assert "previous CLI" in cli("remote", "migrate", status=1).stderr
+    git(remote, "cat-file", "-e", "main:index.md")
+    assert "test.md" not in cli("bootstrap", "--role", "primary", cwd=repo).stdout
+    assert "test.md" not in cli("list", "--scope", "project", cwd=repo).stdout
+    cli("get", "--scope", "project", "test", cwd=repo, status=1)

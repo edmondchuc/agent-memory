@@ -166,7 +166,10 @@ class Store:
             if not match or not okf.concept_path(folder, match[1]).is_file():
                 raise StoreError(f"invalid entry in {path}")
             visible.append(line)
-        return {"index": str(path), "entries": "\n".join(visible)}
+        result = {"entries": "\n".join(visible)}
+        if not hidden:
+            result["index"] = str(path)
+        return result
 
     def discover(
         self, cwd: Path, *, project_only: bool = False

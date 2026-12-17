@@ -37,7 +37,7 @@ def bounded(scopes: dict, size: int) -> dict:
     for scope, value in result.items():
         if fits({**result, scope: scopes[scope]}):
             result[scope] = scopes[scope]
-        else:
+        elif "index" in scopes[scope]:
             pointer = {"index": scopes[scope]["index"]}
             if fits({**result, scope: value | pointer}):
                 value.update(pointer)

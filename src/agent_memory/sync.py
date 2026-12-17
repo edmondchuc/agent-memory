@@ -4,7 +4,7 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import okf
+from . import migration, okf
 from .clone import Clone, busy, conflicts, validate_tree
 from .files import StoreError, directory, locked, read, write
 from .git import Rejected, location, project_key
@@ -108,14 +108,7 @@ def link(home: Path, cwd: Path, key: str) -> None:
                 raise StoreError("project is already linked to a different remote ID")
             if store.registry.native(project.id):
                 return
-            if (
-                "exchange" in existing
-                or existing["conflicts"]
-                or (not existing["revision"] and existing["base"])
-            ):
-                raise StoreError(
-                    "finish recovery and resolve conflicts with the previous CLI before migrating"
-                )
+            migration.require_ready(existing)
         store.provision(project)
         notes = okf.concepts(folder)
         index = read(folder / "index.md")
