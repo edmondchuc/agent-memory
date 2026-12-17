@@ -1,8 +1,8 @@
 # agent-memory — Technical specification
 
-**Status:** Draft v0.19 · 17 December 2026
+**Status:** Draft v0.20 · 18 December 2026
 
-A portable, local-first memory system for coding agents. The CLI and Markdown store work independently of any agent runtime.
+A portable, local-first, project-only memory system for coding agents. The CLI and Markdown store work independently of any agent runtime.
 
 Sections 1–11 cover the local core. Section 12 covers task ownership, opt-in synchronisation and native Git reconciliation. The [integration guides](docs/integrations/README.md) document setup and verification for individual harnesses.
 
@@ -39,10 +39,6 @@ The core must work without any installed harness. It must never locate or modify
   config.json
   memory/
     index.md
-    global/
-      index.md
-      user-role.md
-      feedback-code-style.md
     projects/
       index.md
       rdflib-a83f2c91d43e6b70/
@@ -54,11 +50,13 @@ The core must work without any installed harness. It must never locate or modify
 
 The storage root defaults to `~/.agents/agent-memory/` and is configurable. The MVP targets [OKF v0.3](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md). Root metadata declares the OKF version. Subdirectory indexes use relative Markdown links; concept files carry a non-empty type. Reserved index.md and log.md files are not memory concepts. Do not follow links or symlinks outside a bundle when resolving memory content.
 
-Global memories apply across projects; project memories apply only to their resolved project. Use flat concept files within each scope initially; type lives in OKF frontmatter, not directory names. Filename prefixes are optional. Bootstrap exposes only global and current-project indexes, never the all-project index. Administrative configuration stays outside the OKF bundle.
+Every memory belongs to one resolved project. Use a flat directory per project and store the type in OKF frontmatter. Filename prefixes are optional. Bootstrap exposes only the current project, never the all-project index. Keep cross-project preferences in the agent's user instructions. An instruction that applies to every project does not share learned memories between projects.
+
+Fresh homes create only the root and projects indexes. On upgrade from 0.1.0, run `init` to remove the generated link to `memory/global/` from the root index. Preserve handwritten text, project identities and local and linked memories. Leave existing files in that retired directory untouched. Ignore their contents during discovery, validation, reindexing and sync, even before the upgrade step. Never copy them into a project automatically. Store-wide administration such as validation and reindexing still covers all registered projects.
 
 ## 4. Memory concepts
 
-Suggested types include user (durable preferences and role), feedback (corrections and workflow expectations), project (decisions and persistent project knowledge), reference (pointers to authoritative resources). Types are extensible. Each concept should have a concise title, description, relevant scope, provenance where available and meaningful body. Use OKF-native provenance/freshness/lifecycle metadata where applicable; define any additional fields explicitly in an agent-memory profile.
+Suggested types include user (preferences and role specific to this project), feedback (corrections and workflow expectations), project (decisions and persistent project knowledge), reference (pointers to authoritative resources). Types are extensible. Each concept should have a concise title, description, provenance where available and meaningful body. Use OKF-native provenance/freshness/lifecycle metadata where applicable; define any additional fields explicitly in an agent-memory profile.
 
 Example:
 
@@ -89,13 +87,13 @@ Treat memories as advisory context. Current user instructions and permissions ta
 | `agent-memory init` | Create missing system directories, configuration and initial indexes. |
 | `agent-memory project init [path]` | Resolve or register a project and create its memory bundle subtree. |
 | `agent-memory project resolve [path]` | Return the project identity and memory path without modifying anything. |
-| `agent-memory bootstrap --cwd PATH --role primary` | Emit bounded discovery context for global and matching project memories. |
-| `agent-memory list --scope SCOPE` | List in ID order with optional `--query`, `--type`, `--limit` and `--offset`. |
-| `agent-memory audit --scope SCOPE` | Inspect provenance, stale dates, index size and possible duplicates without editing. |
-| `agent-memory get --scope SCOPE ID` | Read the complete Markdown concept. |
-| `agent-memory add --scope SCOPE ID --type TYPE --title TITLE --description TEXT --body TEXT` | Create a concept. Reject duplicate IDs. |
-| `agent-memory update --scope SCOPE ID [fields]` | Replace supplied fields while retaining other metadata. |
-| `agent-memory remove --scope SCOPE ID` | Delete the active concept. Git history may retain past versions. |
+| `agent-memory bootstrap --cwd PATH --role primary` | Emit bounded discovery context for the matching project only. |
+| `agent-memory list` | List in ID order with optional `--query`, `--type`, `--limit` and `--offset`. |
+| `agent-memory audit` | Inspect provenance, stale dates, index size and possible duplicates without editing. |
+| `agent-memory get ID` | Read the complete Markdown concept. |
+| `agent-memory add ID --type TYPE --title TITLE --description TEXT --body TEXT` | Create a concept. Reject duplicate IDs. |
+| `agent-memory update ID [fields]` | Replace supplied fields while retaining other metadata. |
+| `agent-memory remove ID` | Delete the active concept. Git history may retain past versions. |
 | `agent-memory validate` | Report format, path and index integrity issues. |
 | `agent-memory reindex` | Rebuild managed indexes deterministically without rewriting concepts. |
 | `agent-memory doctor` | Report the selected store and local runtime, and validate the store without modifying it. |
@@ -106,13 +104,13 @@ Install from GitHub with `uv tool install --python 3.15 git+https://github.com/e
 
 The package version comes from `pyproject.toml`. Each [GitHub release](docs/releasing.md) uses that exact version as the annotated Git tag and release title, for example `0.1.0`. Publish manually with the version entry from [CHANGELOG.md](CHANGELOG.md) and attach the wheel and Python source distribution built from the tagged commit. Verify both packages in isolated tool environments before publication.
 
-Use `--scope global` or `--scope project`. IDs are 1–120 lowercase ASCII letters, digits, hyphens or underscores, starting with a letter or digit. Omit the file extension. The IDs `index` and `log` are reserved. Use `--body -` for stdin. The memory profile requires a non-empty type, title, description and body. Scope comes from the directory.
+Resolve the project from the working directory or `--cwd` for every memory command. The six commands from `list` through `remove` still accept `--scope project` for compatibility with 0.1.0. Reject `--scope global` with a usage error before any store access. Do not reinterpret a legacy global write as a project write. IDs are 1–120 lowercase ASCII letters, digits, hyphens or underscores, starting with a letter or digit. Omit the file extension. The IDs `index` and `log` are reserved. Use `--body -` for stdin. The memory profile requires a non-empty type, title, description and body.
 
-`--home` overrides `AGENT_MEMORY_HOME`, which overrides the default location. `--cwd` selects a working directory. Commands accept `--json`. Exit codes are 0 for success, 1 for operational errors and 2 for usage errors. Bootstrap returns success with a warning for unavailable memory and omits affected scopes. It emits no memories unless the caller declares an eligible task role. Bootstrap budgets the combined JSON output at 4,096 UTF-8 bytes by default. Use `--budget` or `AGENT_MEMORY_BUDGET` to change it. Oversized listings fall back to counts and paging hints as space allows.
+`--home` overrides `AGENT_MEMORY_HOME`, which overrides the default location. `--cwd` selects a working directory. Commands accept `--json`. Exit codes are 0 for success, 1 for operational errors and 2 for usage errors. Bootstrap returns success with a warning for unavailable memory and returns no memories. The JSON result is either an object with a single `project` key or `{}`. It emits no memories unless the caller declares an eligible task role. Bootstrap budgets the JSON output at 4,096 UTF-8 bytes by default. Use `--budget` or `AGENT_MEMORY_BUDGET` to change it. Oversized listings fall back to counts and paging hints as space allows.
 
 `doctor --json` returns `home`, `python`, `git`, `mode` and `errors`. Git is the executable path or `null` when unavailable. A valid local store can pass without Git. Missing or invalid stores produce diagnostics and a nonzero exit code. Integration-specific checks belong in the relevant guide.
 
-Initialisation must be idempotent and preserve existing memories. Reads, including resolution and bootstrap, must never create files or directories. The first project-scoped save creates the store for a resolved project if needed. Non-Git projects require explicit registration first. An unresolved project write must fail without saving to global memory.
+Initialisation must be idempotent and preserve existing memories. Reads, including resolution and bootstrap, must never create files or directories. The first project-scoped save creates the store for a resolved project if needed. Non-Git projects require explicit registration first. An unresolved project write must fail before changing the store.
 
 Removal deletes the requested local concept and its managed index entry. The CLI keeps no trash copy. See section 12 for Git history. Provide meaningful exit codes, stderr diagnostics and optional JSON. Use deterministic ordering, atomic writes, locking and a proper YAML parser. The CLI must never invoke a model.
 
@@ -122,7 +120,7 @@ Project memory belongs to a checkout and its linked Git worktrees. Global memori
 
 For Git projects, run `git rev-parse --path-format=absolute --git-common-dir` from the requested working directory. Canonicalise the returned path and hash it with SHA-256. Combine a readable label derived from the common directory with the first 16 hexadecimal characters of the digest. Check for collisions before sharing a store. The repository root, subdirectories, branches and all linked worktrees must resolve identically.
 
-If a Git worktree is detected but its identity cannot be resolved, skip project memory and report the problem. Never register that worktree as a separate non-Git project. Non-Git projects require no Git installation. Register a canonical root explicitly with `agent-memory project init [path]`. For descendants, the nearest registered ancestor wins. Unregistered non-Git locations get global memory only.
+If a Git worktree is detected but its identity cannot be resolved, skip project memory and report the problem. Never register that worktree as a separate non-Git project. Non-Git projects require no Git installation. Register a canonical root explicitly with `agent-memory project init [path]`. For descendants, the nearest registered ancestor wins. Outside any registered project, bootstrap returns no memories and other memory commands fail. A Git checkout with no saved memories may return an empty listing.
 
 The `projects` mapping in `config.json` records each ID with its kind (`git` or `directory`) and canonical absolute root. Record the device and inode of the root and check both on reuse. For a linked store, also check the device and inode of the local memory directory and require its managed index. A legacy record missing this metadata needs explicit confirmation with `project init` in the original checkout. Resolve symlinks before hashing the filesystem bytes of the path. The CLI rejects an existing store without a matching registry entry. For non-Git projects the registered directory itself supplies the label and hash input.
 
@@ -130,11 +128,11 @@ Moving a repository to a different canonical path creates a new identity. Preser
 
 ## 7. Shared skill
 
-- Initialise and retrieve. Use the CLI for explicit setup. During discovery, consult scoped indexes and read relevant concepts on demand without provisioning a store.
+- Initialise and retrieve. Use the CLI for explicit setup. During discovery, consult the current project index and read relevant concepts on demand without provisioning a store.
 
 - Add, update and remove: identify durable knowledge, check duplicates, preserve provenance and call deterministic CLI mutation primitives.
 
-- Suggest: proactively identify candidates; ask before saving ambiguous, sensitive or potentially temporary information. The primary agent may record clear, durable preferences, corrections and project decisions without asking first.
+- Suggest: proactively identify candidates; ask before saving ambiguous, sensitive or potentially temporary information. The primary agent may record clear, durable project decisions and corrections without asking first.
 
 One `agent-memory` skill covers all six primitives (initialise, retrieve, add, update, remove, suggest). The agent decides semantic content; CLI enforces structure. Do not store transient task progress, secrets, credentials or unnecessary private data. Explicit corrections supersede inferred facts. Respect removal requests and avoid recreating deleted knowledge from stale context.
 
@@ -165,13 +163,15 @@ Local-first by default; no automatic upload or telemetry. Restrict memory direct
 
 - Fresh system initialisation produces a valid, human-readable OKF bundle. Repeated initialisation preserves content.
 
-- Resolve and bootstrap leave the filesystem unchanged. The first project save creates the correct store without a separate setup step for Git projects. A project save in an unregistered non-Git location fails without writing to global memory.
+- Resolve and bootstrap leave the filesystem unchanged. The first project save creates the correct store without a separate setup step for Git projects. A project save in an unregistered non-Git location fails without writing to the store.
 
 - Explicitly forgetting a memory removes its file and managed index entry. Reindexing does not restore it, and agent-memory retains no archive or trash copy.
 
 - Project initialisation works from repository root, subdirectory and linked worktree without duplicate identity. Independent clones of the same remote must resolve to distinct project stores and never automatically share project memories. Moving a repository to a new canonical path must resolve to a new identity and preserve the previous store. Linked worktree resolution is a release-blocking acceptance criterion: test main checkout and multiple linked worktrees, including external paths and nested working directories, and verify shared memory reads and writes.
 
-- Run the CLI with an isolated memory home and no harness installed. Verify that initialisation, `doctor`, bootstrap and memory operations work. Bootstrap exposes only the global and matching project listings or pointers allowed by the selected role.
+- Run the CLI with an isolated memory home and no harness installed. Verify that initialisation, `doctor`, bootstrap and memory operations work. Bootstrap exposes only the matching project listing or pointer allowed by the selected role.
+
+- Test two projects with the same memory ID and an existing 0.1.0 home containing a global entry. Verify project isolation, empty discovery outside projects, rejection of global operations and preservation of the old files after repeated initialisation and reindexing.
 
 - Test fresh subagents, background sessions, nested invocations, ambiguous roles and full-context forks. Check for unintended bootstrap calls, reads and writes. Document any failures of the best-effort rule separately from context inherited through forks.
 
@@ -190,8 +190,8 @@ Start with personal use. A local checkout and independently assigned cloud tasks
 - **Selection.** Before saving, check existing memories, repository instructions, code and Git history. Keep information a future agent would otherwise lose. For example, save the reason a downstream consumer depends on a compatibility workaround. Skip a description of the workaround if the code already explains it.
 - **Ownership.** Keep explicit working agreements in project instructions, repeatable procedures in skills and operational controls in configuration. A learned preference remains advisory. Suggest an instruction change when a correction should become a permanent rule.
 - **Freshness and provenance.** Use UTC modification times for local-only edits and the latest Git commit affecting a linked file for its audit time. Preserve the origin of a correction or decision when known, such as a PR review link. Prefer OKF-native fields and document any extensions. Reindexing leaves edit times unchanged. A rebase can change Git commit times. A recent edit alone cannot establish accuracy or resolve conflicting claims.
-- **Discovery.** Apply a configurable budget to the whole initial discovery step. Reserve space for project and global counts before including hints or complete listings. Prioritise the project if space is insufficient for both counts. Include filtering or paging guidance when it fits. The skill should avoid immediately fetching the entire listing. Continue to load bodies on demand.
-- **Inspection and maintenance.** Show the selected scope, access mode, index size and available provenance. Warn about oversized indexes. Let the skill identify duplicate, conflicting or stale entries and suggest consolidation. An audit alone must leave memories untouched.
+- **Discovery.** Apply a configurable budget to the whole initial discovery step. Return the full project listing if it fits. Otherwise prioritise the project count. Include filtering or paging guidance when it fits. The skill should avoid immediately fetching the entire listing. Continue to load bodies on demand.
+- **Inspection and maintenance.** Keep the `scope` field set to `project` in audit output. Show the access mode, index size and available provenance. Warn about oversized indexes. Let the skill identify duplicate, conflicting or stale entries and suggest consolidation. An audit alone must leave memories untouched.
 
 ### 12.2. Determine access by task ownership
 
@@ -199,10 +199,10 @@ The primary agent owns the task assigned by the user. A cloud task can keep that
 
 | Agent | Default access |
 |---|---|
-| Primary local interactive agent | Read and write local global and current-project memory |
+| Primary local interactive agent | Read and write only the current project |
 | Primary agent assigned an independent cloud task or PR | Read and write only the explicitly linked project |
 | Delegated subagent or agent-launched nested session | None. Return useful findings to the parent. |
-| Scheduled automation | None unless explicitly configured for a scope and mode |
+| Scheduled automation | None unless explicitly configured for a linked project and mode |
 | Unknown role or unrecognised background session | None |
 
 Use `AGENT_MEMORY_ROLE=cloud` for independent cloud tasks and `AGENT_MEMORY_ROLE=scheduled` for scheduled runs with an explicit mode. Both require a linked project. Bind access to the selected project for the entire command. Set `AGENT_MEMORY_PROJECT` to the remote key when the home has more than one linked key. Local bootstrap takes `--role primary`. Set `AGENT_MEMORY_MODE` to `disabled`, `read-only` or `read-write` (default). Configuration may restrict eligible agents further. Disabled mode skips discovery and persistence. Read-only mode permits retrieval and prevents edits and publication. Test role and mode independently. Consider separate subagent memories only after evaluating the parent-owned workflow.
@@ -217,7 +217,7 @@ The CLI imports and publishes concepts only for the linked project. Bootstrap ne
 
 Use the Git authentication already configured in each local or cloud environment. The environment supplies read access to the private memory repository and write access when publishing. Agent-memory leaves credential management to Git. Limit Git transports to local files, SSH and HTTPS within the environment’s allowed protocols. Use the agent-memory identity for both author and committer. If access fails, report the failed operation and preserve any pending local changes.
 
-Only project concepts participate. Global memories stay local, even when a project is linked. Exclude machine-specific preferences, local paths, checkout IDs, configuration and sync state from publication. Rebuild managed index entries from the reconciled concepts and preserve user-authored notes.
+Only concepts from the linked project participate. Exclude machine-specific preferences, local paths, checkout IDs, configuration and sync state from publication. Rebuild managed index entries from the reconciled concepts and preserve user-authored notes.
 
 Refresh before discovery and before publishing a change. Keep network activity separate from the read-only `bootstrap` command. In read-write mode, attempt to publish each accepted change immediately without a review queue. Distinguish a local save from a confirmed push and surface pending changes before a cloud task ends.
 
@@ -233,12 +233,12 @@ When two agents write concurrently, retry independent changes against the new re
 
 ### 12.4. Acceptance checks for project synchronisation
 
-1. Verify that an oversized scope stays within the discovery budget, relevant concepts remain reachable and inspection makes no changes.
+1. Verify that an oversized project index stays within the discovery budget, relevant concepts remain reachable and inspection makes no changes.
 2. Confirm disabled sessions skip memory, read-only sessions cannot publish or mutate, and delegated agents leave persistence to the task owner.
 3. Start two independent RDFLib PR tasks at the same revision. Have them publish different memories concurrently. Verify both from a linked local checkout, then verify a local correction from a fresh cloud task.
 4. Repeat with competing edits, a deletion racing an update and a failed push. Verify that conflicts and unsent changes are visible and deleted knowledge stays out of active memory.
 5. Interrupt an import, a push confirmation and a removal. Retry after a peer deletion. Verify that the deletion survives, that recovery status clears and that a rollback or replaced store stops sync.
-6. Give RDFLib and Prez different memories with the same ID in the shared repository. Sync an RDFLib edit and verify that Prez files are unchanged. Bootstrap each project and confirm that only its own project entry appears. Verify that an unlinked clone receives neither entry and that global memories stay off the remote.
+6. Give RDFLib and Prez different memories with the same ID in the shared repository. Sync an RDFLib edit and verify that Prez files are unchanged. Bootstrap each project and confirm that only its own project entry appears. Verify that an unlinked clone receives neither entry and that legacy files from outside the project stay off the remote.
 
 ### 12.5. Native Git reconciliation
 
@@ -246,7 +246,7 @@ Keep `agent-memory sync` as the entry point. Use Git commits, branches and the w
 
 #### Storage and ownership
 
-- Keep one private remote with one Markdown file per concept under `projects/<key>/`. Keep configuration, global memories and unlinked project stores outside the clone. Linking remains explicit.
+- Keep one private remote with one Markdown file per concept under `projects/<key>/`. Keep configuration, retired files and unlinked project stores outside the clone. Linking remains explicit.
 - Use one persistent sparse memory clone per linked checkout at `memory/projects/<local-id>.clone/`. Local sessions and linked source worktrees share it. Separate clones keep offline commits for different projects on independent branches. Give each independent cloud task its own sparse clone for the selected project. Sparse checkout limits visible files. Repository credentials still grant access to the underlying history.
 - Use the checked-out concepts directly. Generate OKF indexes locally after changes and successful integration. Preserve handwritten index notes separately from generated entries. A fresh clone needs local index generation before discovery.
 - Avoid rewriting a shared timestamp line on every linked edit. In a two-clone trial, edits to separate body lines conflicted solely because both changed `generated.at`. Use the last Git commit affecting the file for linked edit times. Preserve existing provenance and keep §4's timestamp behaviour for local-only files.
@@ -272,12 +272,12 @@ Repeat §12.4 with real clones. Require an explicit conflict for concurrent dele
 | CLI implementation | Python 3.15+ with standard-library `argparse`. |
 | Development tools | `uv` for packaging and dependency management, pytest for tests, Ruff for linting and formatting, and ty for type checking. |
 | Default directory | Configurable, defaults to `~/.agents/agent-memory/`. |
-| OKF profile/version | OKF v0.3 with flat scope directories. The initial profile uses native metadata and preserves unknown fields. |
+| OKF profile/version | OKF v0.3 with flat project directories. The initial profile uses native metadata and preserves unknown fields. |
 | Project identity | Canonical Git common directory with a 16-character SHA-256 suffix and collision detection. Explicit registration for non-Git roots. |
 | Agent integrations | Optional. Share the CLI, storage format and skill. Document each integration independently. |
-| Memory management | Primary agents may record clear, durable knowledge proactively. Ask about uncertain candidates. Honour explicit requests to forget by deleting permanently. |
+| Memory management | Primary agents may record durable project knowledge proactively. Ask about uncertain candidates. Honour explicit requests to forget by deleting permanently. |
 | Session eligibility | The local MVP uses primary interactive sessions. Section 12 extends eligibility to independent task owners. Unknown roles always skip memory. |
-| Synchronisation | One private Git repository with a directory per project. Bidirectional sync is opt-in per project. Global memories stay local. Git uses the environment's existing authentication. |
+| Synchronisation | One private Git repository with a directory per project. Bidirectional sync is opt-in per project. Git uses the environment's existing authentication. |
 | Reconciliation | Implemented in §12.5. Persistent clones, local indexes and native Git conflict handling. |
 | Distribution | MIT-licensed CLI distributed through GitHub Releases. The package and executable are both named `agent-memory`. |
 
