@@ -91,7 +91,7 @@ def prepare(
     write(repo.folder / "index.md", text, expected=None)
 
 
-def link(home: Path, cwd: Path, key: str) -> None:
+def link(home: Path, cwd: Path, key: str) -> Sync:
     project_key(key)
     with locked(home):
         store = Store(home)
@@ -106,7 +106,7 @@ def link(home: Path, cwd: Path, key: str) -> None:
             if existing["name"] != key:
                 raise StoreError("project is already linked to a different remote ID")
             if store.registry.native(project.id):
-                return
+                return Sync(store, project, existing)
             migration.require_ready(existing)
         store.provision(project)
         notes = okf.concepts(folder)
@@ -129,13 +129,14 @@ def link(home: Path, cwd: Path, key: str) -> None:
                 raise StoreError("project changed while linking, retry after review")
             if destination.exists(follow_symlinks=False):
                 raise StoreError("existing memory clone, inspect it before linking")
-            current.registry.config["projects"][project.id]["link"] = {
+            state = {
                 "format": "git-v1",
                 "name": key,
                 "identity": identity(repo.folder),
                 "clone": identity(repo.path),
                 "git": identity(repo.path / ".git"),
             }
+            current.registry.config["projects"][project.id]["link"] = state
             parent = okf.index_update(
                 current.projects, "Projects", current.project_lines()
             )
@@ -146,6 +147,7 @@ def link(home: Path, cwd: Path, key: str) -> None:
                 destination.rename(repo.path)
                 raise
             parent.save()
+            return Sync(current, project, state)
 
 
 class Sync:

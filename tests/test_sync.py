@@ -620,3 +620,40 @@ def test_interrupted_integration_recovers_against_deletion(
     assert "new.md" not in owner("bootstrap", "--role", "primary").stdout
     assert not status(owner)["recovery_pending"]
     owner("validate")
+
+
+@pytest.mark.parametrize("already_linked", [True, False])
+def test_link_exchanges_only_the_selected_project(
+    task, remote, tmp_path, monkeypatch, already_linked
+):
+    from agent_memory import cli, sync
+
+    owner = task("owner", link=already_linked)
+    other = tmp_path / "other"
+    other.mkdir()
+    owner("project", "init", other)
+    owner("project", "link", "prez", "--cwd", other)
+    folder = Path(
+        json.loads(owner("project", "resolve", other, "--json").stdout)["path"]
+    )
+    (folder / "pending.md").write_text(
+        "---\ntitle: Local\ntype: project\ndescription: Draft\n---\nunpublished\n"
+    )
+    alias = tmp_path / "current"
+    alias.symlink_to(tmp_path / "owner")
+    original = sync.link
+
+    def redirect(*args):
+        result = original(*args)
+        alias.unlink()
+        alias.symlink_to(other)
+        return result
+
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+    monkeypatch.setattr(sync, "link", redirect)
+    args = cli.parser().parse_args(["project", "link", "rdflib"])
+    result = cli.run(args, tmp_path / "owner-home", alias, "project link")
+    assert result["linked"] == "rdflib"
+    assert "pending.md" not in inspect(remote, "ls-tree", "-r", "main")
+    other_status = owner("sync", "status", "--cwd", other, "--json")
+    assert json.loads(other_status.stdout)["pending"] == ["pending"]

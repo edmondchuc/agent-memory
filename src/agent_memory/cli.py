@@ -231,11 +231,11 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
             }
         if requires_link:
             sync.require_task_project(store, cwd, os.getenv("AGENT_MEMORY_PROJECT"))
-        if command == "project link" or command.startswith("sync"):
-            if command == "project link":
-                local.close()
-                sync.link(home, cwd, args.key)
-                store = Store(home)
+        if command == "project link":
+            local.close()
+            client = sync.link(home, cwd, args.key)
+            return client.exchange()
+        if command.startswith("sync"):
             client = sync.client(store, store.registry.resolve(cwd))
             if client is None:
                 if command == "sync status" or (command == "sync" and args.if_linked):
