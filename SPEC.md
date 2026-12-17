@@ -104,7 +104,7 @@ Use Python 3.15+ and the standard library's `argparse` for commands, subcommands
 
 Install from GitHub with `uv tool install --python 3.15 git+https://github.com/edmondchuc/agent-memory.git`. The unpinned URL follows the default branch. Append `@TAG` using the exact GitHub release tag to pin a version. For local development, install from the checkout with `uv tool install --python 3.15 .`. Installation leaves the user's store and agent configuration untouched.
 
-The package version comes from `pyproject.toml`. Each [GitHub release](docs/releasing.md) identifies the tested commit with an annotated Git tag and includes a wheel and Python source distribution built from that commit. Verify both packages in isolated tool environments before publication.
+The package version comes from `pyproject.toml`. Each [GitHub release](docs/releasing.md) uses that exact version as the annotated Git tag and release title, for example `0.1.0`. Publish manually with the version entry from [CHANGELOG.md](CHANGELOG.md) and attach the wheel and Python source distribution built from the tagged commit. Verify both packages in isolated tool environments before publication.
 
 Use `--scope global` or `--scope project`. IDs are 1–120 lowercase ASCII letters, digits, hyphens or underscores, starting with a letter or digit. Omit the file extension. The IDs `index` and `log` are reserved. Use `--body -` for stdin. The memory profile requires a non-empty type, title, description and body. Scope comes from the directory.
 

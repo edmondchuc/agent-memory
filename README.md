@@ -8,10 +8,10 @@ Local use requires no plugin, hook, remote service or model call. [Git sync](#op
 
 ### Install the CLI
 
-You'll need [uv](https://docs.astral.sh/uv/getting-started/installation/) and Git on Linux or macOS. The CLI requires Python 3.15 or newer. Run these commands from any directory to install the current `main` branch from GitHub and check your store.
+You'll need [uv](https://docs.astral.sh/uv/getting-started/installation/) and Git on Linux or macOS. The CLI requires Python 3.15 or newer. Run these commands from any directory to install [release 0.1.0](https://github.com/edmondchuc/agent-memory/releases/tag/0.1.0) and check your store.
 
 ```sh
-uv tool install --python 3.15 git+https://github.com/edmondchuc/agent-memory.git
+uv tool install --python 3.15 git+https://github.com/edmondchuc/agent-memory.git@0.1.0
 agent-memory init
 agent-memory doctor
 ```
@@ -21,7 +21,7 @@ If your shell cannot find `agent-memory`, run `uv tool update-shell` and open a 
 ### Choose a version
 
 - **Latest development code** — Run `uv tool install --reinstall --python 3.15 git+https://github.com/edmondchuc/agent-memory.git` to pick up new commits even when the package version is unchanged.
-- **Specific release** — Choose a tag from [GitHub Releases](https://github.com/edmondchuc/agent-memory/releases) once available. Append `@TAG` to the Git URL in the install command, replacing `TAG` with the exact tag name. To switch releases, repeat the install command with `--reinstall` and the new tag.
+- **Specific release** — Check the [changelog](CHANGELOG.md) and choose a tag from [GitHub Releases](https://github.com/edmondchuc/agent-memory/releases). To switch releases, repeat the install command with `--reinstall` and replace `0.1.0` after `@` with the new version.
 - **Local checkout** — Run `uv tool install --python 3.15 .` from the repository root.
 
 ### Memory location and diagnostics
