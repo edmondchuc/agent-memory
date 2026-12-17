@@ -239,25 +239,42 @@ def test_unresolvable_memory_home(cli, tmp_path):
     assert not list(tmp_path.iterdir())
 
 
-def test_diagnostics_does_not_probe_user_settings(cli, home, tmp_path, monkeypatch):
+def test_doctor_does_not_probe_user_settings(cli, home, tmp_path, monkeypatch, capsys):
+    import builtins
+    import io
     import os
+    import sys
     from pathlib import Path
 
-    from agent_memory.cli import diagnostics
+    from agent_memory.cli import main
 
     cli("init")
     user_home = tmp_path / "user"
     user_home.mkdir()
     monkeypatch.setattr(os, "environ", {"HOME": str(user_home), "PATH": ""})
-    # Catch metadata probes as well as reads, even for files that don't exist.
-    fspath = Path.__fspath__
+    monkeypatch.setattr(
+        sys, "argv", ["agent-memory", "doctor", "--home", str(home), "--json"]
+    )
 
-    def unrelated_to_user_home(path):
-        assert not path.is_relative_to(user_home), path
-        return fspath(path)
+    def guard(operation):
+        def check(path, *args, **kwargs):
+            if not isinstance(path, int):
+                assert not Path(os.fsdecode(path)).is_relative_to(user_home), path
+            return operation(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "__fspath__", unrelated_to_user_home)
-    assert diagnostics(home)["errors"] == []
+        return check
+
+    # Catch metadata probes and reads through both pathlib and string paths.
+    for module, name in (
+        (os, "stat"),
+        (os, "lstat"),
+        (os, "open"),
+        (io, "open"),
+        (builtins, "open"),
+    ):
+        monkeypatch.setattr(module, name, guard(getattr(module, name)))
+    assert main() == 0
+    assert json.loads(capsys.readouterr().out)["errors"] == []
 
 
 def test_provenance_and_substantive_updates(cli, home):
