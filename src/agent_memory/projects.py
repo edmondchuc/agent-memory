@@ -37,11 +37,19 @@ class Project:
         return {"kind": self.kind, "root": str(self.root), "identity": self.identity()}
 
 
-def git_common_dir(cwd: Path) -> Path | None:
+def project_roots(cwd: Path) -> list[Path]:
+    """Keep Git and directory discovery inside the same search boundary."""
     ceilings = os.environ.get("GIT_CEILING_DIRECTORIES", "").split(os.pathsep)
-    for parent in (cwd, *cwd.parents):
-        if parent != cwd and str(parent) in ceilings:
-            return None
+    roots = [cwd]
+    for parent in cwd.parents:
+        if str(parent) in ceilings:
+            break
+        roots.append(parent)
+    return roots
+
+
+def git_common_dir(cwd: Path, roots: list[Path]) -> Path | None:
+    for parent in roots:
         marker = parent / ".git"
         if marker.exists(follow_symlinks=False):
             break
@@ -225,14 +233,15 @@ class Registry:
         cwd = path.expanduser().resolve(strict=True)
         if not cwd.is_dir():
             raise StoreError(f"expected a directory: {cwd}")
-        common = git_common_dir(cwd)
+        candidates = project_roots(cwd)
+        common = git_common_dir(cwd, candidates)
         if common:
             project = Project("git", common)
         elif register:
             project = Project("directory", cwd)
         else:
             roots = {p.root: p for p in self.projects.values() if p.kind == "directory"}
-            project = next((roots[p] for p in (cwd, *cwd.parents) if p in roots), None)
+            project = next((roots[p] for p in candidates if p in roots), None)
             if project is None:
                 return None
         if self.task_project is not None and self.task_project != project:

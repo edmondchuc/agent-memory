@@ -169,3 +169,17 @@ def test_same_id_isolated_by_project(cli, add, repo, tmp_path):
     cli("remove", "style", cwd=second)
     assert not cli("list", cwd=second).stdout
     assert "style.md" in cli("list", cwd=repo).stdout
+
+
+def test_directory_fallback_respects_git_discovery_ceiling(cli, add, repo, tmp_path):
+    cli("init")
+    cli("project", "init", tmp_path)
+    add("outer")
+    add("inner", cwd=repo)
+    nested = repo / "nested"
+    nested.mkdir()
+    env = {"cwd": nested, "GIT_CEILING_DIRECTORIES": str(repo)}
+    assert not cli("bootstrap", "--role", "primary", **env).stdout
+    cli("update", "outer", "--body", "wrong project", **env, status=1)
+    assert "Private details" in cli("get", "outer").stdout
+    assert "inner.md" in cli("bootstrap", "--role", "primary", cwd=nested).stdout

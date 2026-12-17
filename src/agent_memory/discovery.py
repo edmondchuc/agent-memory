@@ -35,7 +35,7 @@ def bounded(preview: dict[str, str], size: int) -> dict:
     summary = {"count": len(preview["entries"].splitlines())}
     if not fits(summary):
         return {}
-    hint = {"hint": "agent-memory list --limit 10"}
+    hint = {"hint": "Page with list --limit 10 using the same --cwd and --home"}
     if fits(summary | hint):
         summary.update(hint)
     if "index" in preview and fits(summary | {"index": preview["index"]}):

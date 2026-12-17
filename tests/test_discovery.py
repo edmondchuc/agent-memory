@@ -99,7 +99,10 @@ def test_budget_preserves_project_count_and_paging_hint():
         result = bounded(preview, size)
         assert result["project"]["count"] == 1
         assert len(json_line(result)) <= size
-    assert bounded(preview, 128)["project"]["hint"] == "agent-memory list --limit 10"
+    assert (
+        bounded(preview, 100)["project"]["hint"]
+        == "Page with list --limit 10 using the same --cwd and --home"
+    )
 
 
 def test_punctuation_does_not_break_discovery(cli, add):
