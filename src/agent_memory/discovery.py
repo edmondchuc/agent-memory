@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from . import okf
+from .clone import Clone
 from .files import StoreError, read
 
 
@@ -55,11 +56,21 @@ def stale(value: object) -> bool | None:
     return date <= datetime.now(UTC)
 
 
-def audit(folder: Path, scope: str, mode: str, size: int) -> dict:
+def audit(
+    folder: Path,
+    scope: str,
+    mode: str,
+    size: int,
+    *,
+    repo: Clone | None = None,
+    hidden: set[str] | None = None,
+) -> dict:
     index_bytes = len(read(folder / "index.md").encode())
     notes = []
     similar = defaultdict(list)
     for name, text in sorted(okf.concepts(folder).items()):
+        if hidden and name in hidden:
+            continue
         meta, body = okf.parse(text)
         generated = meta.get("generated") or {}
         refs = [
@@ -71,7 +82,16 @@ def audit(folder: Path, scope: str, mode: str, size: int) -> dict:
             {
                 "id": name,
                 "type": meta["type"],
-                "modified": str(generated.get("at", ""))
+                "modified": repo.git(
+                    "log",
+                    "-1",
+                    "--format=%cI",
+                    "HEAD",
+                    "--",
+                    repo.prefix + name + ".md",
+                ).strip()
+                if repo
+                else str(generated.get("at", ""))
                 if isinstance(generated, dict)
                 else "",
                 "sources": refs,

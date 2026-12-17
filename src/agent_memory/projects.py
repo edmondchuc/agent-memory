@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import okf
+from .clone import busy, conflicts
 from .files import StoreError, check, read, write
 
 
@@ -119,11 +120,19 @@ class Registry:
             not isinstance(link, dict)
             or not isinstance(link.get("name"), str)
             or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,119}", link["name"])
-            or "revision" not in link
-            or (link["revision"] is not None and not revision(link["revision"]))
             or not isinstance(self.config.get("remote"), str)
         ):
             raise StoreError(f"invalid project link: {key}")
+        if "format" in link:
+            if link["format"] != "git-v1" or not all(
+                link.get(k) for k in ("identity", "clone", "git")
+            ):
+                raise StoreError(f"invalid native link: {key}")
+            return
+        if "revision" not in link or (
+            link["revision"] is not None and not revision(link["revision"])
+        ):
+            raise StoreError(f"invalid legacy link: {key}")
         for field in ("base", "conflicts"):
             validate_hashes(link.get(field))
         if "exchange" in link:
@@ -141,7 +150,47 @@ class Registry:
             for field in ("before", "after", "conflicts", "observed"):
                 validate_hashes(exchange.get(field))
 
+    def native(self, key: str) -> bool:
+        return (
+            self.config["projects"].get(key, {}).get("link", {}).get("format")
+            == "git-v1"
+        )
+
+    def checkout(self, key: str) -> Path:
+        return self.projects_dir / (key + ".clone")
+
+    def folder(self, key: str) -> Path:
+        if self.native(key):
+            return (
+                self.checkout(key)
+                / "projects"
+                / self.config["projects"][key]["link"]["name"]
+            )
+        return self.projects_dir / key
+
+    def hidden(self, key: str) -> set[str]:
+        if self.native(key):
+            path = self.checkout(key)
+            if busy(path):
+                raise StoreError("unfinished Git operation in memory checkout")
+            return conflicts(path)
+        return set()
+
     def check_store(self, key: str, *, confirm: bool = False) -> None:
+        if self.native(key):
+            link = self.config["projects"][key]["link"]
+            checkout = self.checkout(key)
+            for field, path in (
+                ("clone", checkout),
+                ("git", checkout / ".git"),
+                ("identity", self.folder(key)),
+            ):
+                check(path)
+                if not path.is_dir() or identity(path) != link[field]:
+                    raise StoreError(
+                        "missing or replaced linked store, restore it before syncing"
+                    )
+            return
         if "link" in self.config["projects"].get(key, {}):
             folder = self.projects_dir / key
             index = folder / "index.md"
@@ -189,7 +238,9 @@ class Registry:
         known = self.projects.get(project.id)
         location = self.projects_dir / project.id
         check(location)
-        if known != project and (known is not None or location.exists()):
+        if known != project and (
+            known is not None or location.exists() or self.checkout(project.id).exists()
+        ):
             raise StoreError(
                 f"project identity collision or unregistered store: {project.id}"
             )

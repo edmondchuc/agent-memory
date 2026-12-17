@@ -9,7 +9,7 @@ import unicodedata
 from contextlib import ExitStack
 from pathlib import Path
 
-from . import discovery, okf, sync
+from . import discovery, migration, okf, sync
 from .files import StoreError, directory, locked, read
 from .projects import Registry
 from .store import Store
@@ -18,7 +18,7 @@ WRITES = {
     "remote add",
     "project link",
     "sync",
-    "sync resolve",
+    "remote migrate",
     "init",
     "project init",
     "add",
@@ -71,9 +71,13 @@ def parser() -> argparse.ArgumentParser:
     remote = commands.add_parser(
         "remote", parents=[common], help="configure a private memory repository"
     )
-    setup = remote.add_subparsers(dest="operation", required=True).add_parser(
-        "add", parents=[common]
+    remote_ops = remote.add_subparsers(dest="operation", required=True)
+    remote_ops.add_parser(
+        "migrate",
+        parents=[common],
+        help="upgrade all tracked legacy indexes after stopping old clients",
     )
+    setup = remote_ops.add_parser("add", parents=[common])
     setup.add_argument("name", choices=["origin"])
     setup.add_argument("url")
     exchange = commands.add_parser(
@@ -84,18 +88,6 @@ def parser() -> argparse.ArgumentParser:
     )
     ops = exchange.add_subparsers(dest="operation")
     ops.add_parser("status", parents=[common], help="show pending local changes")
-    show = ops.add_parser(
-        "show", parents=[common], help="compare local and remote versions"
-    )
-    show.add_argument("id")
-    resolve = ops.add_parser(
-        "resolve", parents=[common], help="resolve a reviewed conflict"
-    )
-    resolve.add_argument("id")
-    resolve.add_argument("--take", choices=["local", "remote"], required=True)
-    resolve.add_argument(
-        "--reviewed", required=True, help="review token from sync show"
-    )
     bootstrap = commands.add_parser(
         "bootstrap", parents=[common], help="discover scoped indexes"
     )
@@ -178,6 +170,7 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
             "project resolve",
             "project link",
             "remote add",
+            "remote migrate",
         )
         or getattr(args, "scope", None) == "global"
     ):
@@ -196,7 +189,7 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
             return {"project": None}
         return {
             "project": project.id,
-            "path": str(registry.projects_dir / project.id),
+            "path": str(registry.folder(project.id)),
             **project.record(),
             "registered": project.id in registry.projects,
         }
@@ -216,6 +209,12 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
             return {"home": str(home)}
         if command == "remote add":
             return sync.configure(store, args.url)
+        if command == "remote migrate":
+            url = store.registry.config.get("remote")
+            if not url:
+                raise StoreError("configure the memory remote first")
+            local.close()
+            return migration.migrate(url)
         if command == "validate":
             return {"errors": store.validate()}
         if command == "project init":
@@ -230,7 +229,9 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
             sync.require_task_project(store, cwd, os.getenv("AGENT_MEMORY_PROJECT"))
         if command == "project link" or command.startswith("sync"):
             if command == "project link":
-                sync.link(store, cwd, args.key)
+                local.close()
+                sync.link(home, cwd, args.key)
+                store = Store(home)
             client = sync.client(store, cwd)
             if client is None:
                 if command == "sync status" or (command == "sync" and args.if_linked):
@@ -239,18 +240,36 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
             local.close()
             if command == "sync status":
                 return client.status()
-            if command == "sync show":
-                return client.show(args.id)
-            if command == "sync resolve":
-                return client.exchange(args.id, args.take, args.reviewed)
             return client.exchange()
+        if command in ("bootstrap", "audit", "get", "list"):
+            project = None
+            if getattr(args, "scope", "project") == "project":
+                try:
+                    project = store.registry.resolve(cwd)
+                except OSError, ValueError:
+                    if command != "bootstrap":
+                        raise
+            hidden = set()
+            if project and store.registry.native(project.id):
+                store.registry.check_store(project.id)
+                project_lock.enter_context(locked(store.registry.checkout(project.id)))
+                if command != "bootstrap":
+                    hidden = store.registry.hidden(project.id)
         if command in ("bootstrap", "audit"):
             size = getattr(args, "budget", None) or discovery.budget(
                 os.getenv("AGENT_MEMORY_BUDGET", "4096")
             )
             if command == "audit":
                 folder, _ = store.scope(args.scope, cwd)
-                return discovery.audit(folder, args.scope, mode, size)
+                client = sync.client(store, cwd) if args.scope == "project" else None
+                return discovery.audit(
+                    folder,
+                    args.scope,
+                    mode,
+                    size,
+                    hidden=hidden,
+                    repo=client.repo if client else None,
+                )
             result, warnings = store.discover(cwd, project_only=project_only)
             for warning in warnings:
                 print(terminal(f"warning: {warning}"), file=sys.stderr)
@@ -262,9 +281,13 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
                     raise StoreError(
                         "expected a non-negative offset and positive limit"
                     )
-                entries = okf.listing(folder, kind=args.type, query=args.query)
+                entries = okf.listing(
+                    folder, kind=args.type, query=args.query, hidden=hidden
+                )
                 end = args.offset + args.limit if args.limit else None
                 return {"entries": entries[args.offset : end]}
+            if args.id in hidden:
+                raise StoreError("memory withheld until Git conflict resolution")
             path = okf.concept_path(folder, args.id)
             text = read(path)
             okf.parse(text)
@@ -274,7 +297,7 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
             # Serialise the local change with its publication. Always drop
             # the home lock before waiting for an in-progress exchange.
             local.close()
-            project_lock.enter_context(locked(client.folder))
+            project_lock.enter_context(locked(client.repo.path))
             local.enter_context(locked(home))
             store = Store(home)
             store.registry.task_project = client.project
@@ -285,6 +308,7 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
             ):
                 raise StoreError("project link changed before saving")
             client = current
+            client.check()
         fields = {
             key: vars(args)[key]
             for key in ("type", "title", "description")
@@ -304,8 +328,6 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
             local.close()
             try:
                 result.update(client.exchange_locked())
-                if args.id in result.get("deletions_won", []) and command != "remove":
-                    result["errors"] = ["remote deletion superseded this edit"]
             except (ValueError, OSError) as exc:
                 result.update(
                     pending=[args.id],
@@ -329,14 +351,6 @@ def emit(*parts: object, end: str = "\n", file=None) -> None:
 
 
 def display(data: dict) -> None:
-    if "reviewed" in data:
-        emit("Local copy")
-        emit(data["local"] if data["local"] is not None else "(missing)")
-        emit("Remote copy")
-        emit(data["content"])
-        if data["reviewed"]:
-            emit("reviewed:", data["reviewed"])
-        return
     for key, value in data.items():
         if key == "content":
             emit(value, end="")

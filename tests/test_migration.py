@@ -1,3 +1,5 @@
+import subprocess
+from pathlib import Path
 
 import pytest
 from conftest import git
@@ -60,3 +62,52 @@ def test_upgrade_malformed_index_does_not_publish(tmp_path):
     with pytest.raises(StoreError):
         migrate(str(remote))
     git(remote, "cat-file", "-e", "main:projects/index.md")
+
+
+def test_legacy_checkout_replays_unpublished_edits_and_keeps_original(
+    cli, home, tmp_path, repo
+):
+    import json
+    from hashlib import sha256
+
+    from agent_memory.projects import identity
+
+    remote, work = legacy_remote(tmp_path)
+    cli("init")
+    cli("remote", "add", "origin", remote)
+    resolved = json.loads(cli("project", "init", repo, "--json").stdout)
+    folder = Path(resolved["path"])
+    original = (work / "projects/one/test.md").read_text()
+    edited = original.replace("original", "pending local edit")
+    (folder / "test.md").write_text(edited)
+    index = folder / "index.md"
+    index.write_text(index.read_text() + "Local prose\n")
+    registry = home / "config.json"
+    data = json.loads(registry.read_text())
+    data["projects"][resolved["project"]]["link"] = {
+        "name": "one",
+        "revision": subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=work, text=True
+        ).strip(),
+        "identity": identity(folder),
+        "base": {"test": sha256(original.encode()).hexdigest()},
+        "conflicts": {},
+    }
+    registry.write_text(json.dumps(data))
+    cli("sync", cwd=repo, status=1)
+    cli("project", "link", "one", cwd=repo, status=1)
+    cli("remote", "migrate")
+    cli("project", "link", "one", cwd=repo)
+    active = Path(json.loads(cli("project", "resolve", repo, "--json").stdout)["path"])
+    assert active != folder
+    assert (
+        (folder / "test.md").read_text() == (active / "test.md").read_text() == edited
+    )
+    assert "Local prose" in (active / "index.md").read_text()
+    assert (
+        "base"
+        not in json.loads(registry.read_text())["projects"][resolved["project"]]["link"]
+    )
+    git(work, "pull", "--ff-only")
+    assert (work / "projects/one/test.md").read_text() == edited
+    cli("validate")

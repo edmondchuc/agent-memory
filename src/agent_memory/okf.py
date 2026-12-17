@@ -72,6 +72,8 @@ def revise(
     fields: dict[str, str],
     body: str | None,
     origins: list[str],
+    *,
+    linked: bool = False,
 ) -> str | None:
     """Return replacement content, or None for an idempotent update."""
     body = old_body if body is None else body
@@ -92,10 +94,13 @@ def revise(
     generated = meta.setdefault("generated", {})
     if not isinstance(generated, dict):
         raise StoreError("invalid generated metadata")
-    generated.update(
-        by="process:agent-memory",
-        at=datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-    )
+    if linked:
+        generated.setdefault("by", "process:agent-memory")
+    else:
+        generated.update(
+            by="process:agent-memory",
+            at=datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        )
     return render(meta, body)
 
 
@@ -132,10 +137,13 @@ def listing(
     folder: Path,
     *,
     change: tuple[str, str | None] | None = None,
+    hidden: set[str] | None = None,
     kind: str | None = None,
     query: str | None = None,
 ) -> list[str]:
     entries = concepts(folder)
+    for name in hidden or ():
+        entries.pop(name, None)
     if change:
         name, content = change
         if content is None:

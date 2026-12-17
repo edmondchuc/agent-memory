@@ -74,7 +74,7 @@ def status(run):
 def test_concurrent_cloud_tasks_and_local_roundtrip(task, remote):
     local, left, right = task("local"), task("a"), task("b")
     cloud = {"AGENT_MEMORY_ROLE": "cloud"}
-    assert status(left) == status(right)
+    assert status(left)["revision"] == status(right)["revision"]
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [
             pool.submit(save, run, name, body, **cloud)
@@ -95,7 +95,8 @@ def test_concurrent_cloud_tasks_and_local_roundtrip(task, remote):
         in fresh("get", "alpha", "--scope", "project", **cloud).stdout
     )
     assert not status(fresh)["pending"]
-    assert "alpha.md" in inspect(remote, "show", "main:projects/rdflib/index.md")
+    assert "index.md" not in inspect(remote, "ls-tree", "--name-only", "-r", "main")
+    assert "alpha.md" in fresh("bootstrap", "--role", "primary").stdout
     fresh("validate")
 
 
@@ -125,11 +126,7 @@ def test_cross_project_exclusion_and_modes(task, remote):
     assert "updated" in get(left, "same")
     files = inspect(remote, "ls-tree", "--name-only", "-r", "main")
     assert set(files.splitlines()) == {
-        "index.md",
-        "projects/index.md",
-        "projects/prez/index.md",
         "projects/prez/same.md",
-        "projects/rdflib/index.md",
         "projects/rdflib/same.md",
     }
     assert "personal only" not in inspect(
@@ -165,65 +162,53 @@ def test_offline_pending_survives_and_retries(task, remote, tmp_path):
     assert "pending note" in get(task("later"), "same")
 
 
-@pytest.mark.parametrize("choice", ["local", "remote"])
-def test_competing_updates_need_explicit_resolution(task, choice):
-    local = task("local")
-    save(local, "same", "start")
+def test_conflicts_hidden_until_native_resolution(task):
+    owner = task("owner")
+    save(owner, "same", "original")
+    save(owner, "other", "unrelated")
     peer = task("peer")
-    change(peer, "peer changes")
-    change(local, "local changes", status=1)
-    assert status(local)["conflicts"] == ["same"]
-    assert "local changes" in get(local, "same")
-    comparison = local("sync", "show", "same").stdout
-    assert "peer changes" in comparison and "local changes" in comparison
-
-    def token():
-        comparison = json.loads(local("sync", "show", "same", "--json").stdout)
-        assert comparison["local"] == get(local, "same")
-        assert comparison["content"] == get(peer, "same")
-        return comparison["reviewed"]
-
-    def resolve(reviewed, status=0):
-        local(
-            "sync",
-            "resolve",
-            "same",
-            "--take",
-            choice,
-            "--reviewed",
-            reviewed,
-            status=status,
-        )
-
-    first = token()
-    local("sync", status=1)
-    change(peer, "newer changes")
-    resolve(first, status=1)
-    local("sync", status=1)
-    resolve(first, status=1)
-    second = token()
-    change(local, "updated local changes", status=1)
-    resolve(second, status=1)
-    assert "updated local changes" in get(local, "same")
-    assert "newer changes" in get(peer, "same")
-    resolve(token())
+    change(peer, "peer version")
+    change(owner, "owner version", status=1)
+    state = status(owner)
+    assert state["conflicts"] == ["same"]
+    assert "other.md" in owner("bootstrap", "--role", "primary").stdout
+    assert "same.md" not in owner("bootstrap", "--role", "primary").stdout
+    for cmd in ("audit", "list"):
+        assert "same" not in owner(cmd, "--scope", "project", "--json").stdout
+    owner("get", "same", "--scope", "project", status=1)
+    owner("sync", status=1)
+    checkout = Path(state["checkout"])
+    path = checkout / "projects/rdflib/same.md"
+    assert "owner version" in path.read_text()
+    with pytest.raises(subprocess.CalledProcessError):
+        git(checkout, "rebase", "--reapply-cherry-picks", "origin/main")
+    owner("get", "same", "--scope", "project", status=1)
+    assert status(owner)["recovery_pending"]
+    git(checkout, "checkout", "--theirs", "--", path)
+    git(checkout, "add", "--", path)
+    git(checkout, "-c", "core.editor=true", "rebase", "--continue")
+    owner("sync")
+    assert not status(owner)["conflicts"]
     peer("sync")
-    assert get(peer, "same") == get(local, "same")
-    assert ("newer changes" if choice == "remote" else "local changes") in get(
-        peer, "same"
-    )
-    assert status(local)["conflicts"] == []
+    assert "owner version" in get(peer, "same")
 
 
-def test_stale_edit_cannot_restore_removed_memory(task, remote):
-    local = task("local")
-    save(local, "same", "original")
+def test_stale_edit_requires_review_after_deletion(task, remote):
+    owner = task("owner")
+    save(owner, "same", "original")
     peer = task("peer")
-    local("remove", "same", "--scope", "project")
-    assert "deletion" in change(peer, "stale", status=1).stderr
-    peer("sync")
+    owner("remove", "same", "--scope", "project")
+    assert "conflict" in change(peer, "stale", status=1).stderr
     assert "same.md" not in inspect(remote, "ls-tree", "--name-only", "-r", "main")
-    assert "same" not in peer("list", "--scope", "project").stdout
+    assert "same.md" not in peer("list", "--scope", "project").stdout
+    peer("get", "same", "--scope", "project", status=1)
+    checkout = Path(status(peer)["checkout"])
+    with pytest.raises(subprocess.CalledProcessError):
+        git(checkout, "rebase", "--reapply-cherry-picks", "origin/main")
+    git(checkout, "rebase", "--skip")
+    peer("sync")
+    assert not status(peer)["conflicts"]
+    assert "same.md" not in peer("list", "--scope", "project").stdout
 
 
 def test_failed_push_preserves_pending_and_index_notes(task, remote):
@@ -241,11 +226,11 @@ def test_failed_push_preserves_pending_and_index_notes(task, remote):
     hook.unlink()
     local("sync")
     assert "Local notes" in index.read_text()
-    assert "Local notes" not in inspect(remote, "show", "main:projects/rdflib/index.md")
+    assert "index.md" not in inspect(remote, "ls-tree", "--name-only", "-r", "main")
     assert not status(local)["pending"]
 
 
-def test_missing_directory_or_corrupt_baseline_never_deletes_remote(
+def test_missing_directory_or_corrupt_binding_never_deletes_remote(
     task, remote, tmp_path
 ):
     owner = task("owner")
@@ -259,7 +244,7 @@ def test_missing_directory_or_corrupt_baseline_never_deletes_remote(
     moved.rename(path)
     registry = tmp_path / "owner-home/config.json"
     config = json.loads(registry.read_text())
-    del config["projects"][path.name]["link"]["revision"]
+    del next(iter(config["projects"].values()))["link"]["identity"]
     registry.write_text(json.dumps(config))
     owner("sync", status=1)
     assert inspect(remote, "rev-parse", "main") == before
@@ -271,9 +256,9 @@ def test_independent_add_conflict_then_forget(task):
     save(one, "same", "different")
     save(two, "same", "other", status=1)
     one("remove", "same", "--scope", "project")
-    two("sync")
+    two("sync", status=1)
     assert "same" not in two("list", "--scope", "project").stdout
-    assert not status(two)["pending"]
+    assert status(two)["conflicts"] == ["same"]
 
 
 def test_remote_symlink_rejected_before_local_changes(task, remote, tmp_path):
@@ -338,7 +323,7 @@ def test_empty_replacement_store_cannot_delete_remote(task, remote, copy_index):
     folder.mkdir()
     if copy_index:
         (folder / "index.md").write_text(
-            (folder.parents[1] / "global/index.md").read_text()
+            (folder.with_name("backup") / "index.md").read_text()
         )
     for args in [("sync",), ("init",), ("reindex",), ("project", "init")]:
         owner(*args, status=1)
@@ -364,102 +349,31 @@ def local_client(tmp_path):
     return result
 
 
-@pytest.mark.parametrize("action", ["import", "import-local-remove", "publish"])
-def test_interrupted_confirmation_then_forget(
-    task, tmp_path, monkeypatch, remote, action
+def test_lost_push_reply_then_removal_is_not_undone(
+    task, tmp_path, monkeypatch, remote
 ):
-    from agent_memory.projects import Registry
+    from agent_memory.clone import Clone
 
-    peer = task("peer")
     owner = task("owner")
     local = local_client(tmp_path)
-    if action.startswith("import"):
-        save(peer, "new", "from peer")
-    else:
-        local.store.mutate(
-            "add",
-            "project",
-            tmp_path / "owner",
-            "new",
-            {"title": "New", "type": "project", "description": "test"},
-            "local",
-            [],
-        )
-    original = Registry.save
+    (local.folder / "new.md").write_text(
+        "---\ntitle: Test\ntype: project\ndescription: New\n---\nfrom owner\n"
+    )
+    original = Clone.git
 
-    def interrupt(registry):
-        if (local.folder / "new.md").exists() and "new" in registry.config["projects"][
-            local.folder.name
-        ]["link"]["base"]:
-            raise OSError("interrupted after exchange")
-        original(registry)
+    def interrupt(self, *args, **kwargs):
+        result = original(self, *args, **kwargs)
+        if args[0] == "push":
+            raise OSError("lost reply")
+        return result
 
-    with monkeypatch.context() as patch:
-        patch.setattr(Registry, "save", interrupt)
-        with pytest.raises(OSError, match="interrupted"):
-            local.exchange()
-    assert status(owner)["recovery_pending"]
+    monkeypatch.setattr(Clone, "git", interrupt)
+    with pytest.raises(OSError, match="lost reply"):
+        local.exchange()
     assert "new.md" in inspect(remote, "ls-tree", "-r", "--name-only", "main")
-    (peer if action == "import" else owner)("remove", "new", "--scope", "project")
-    owner("sync")
-    assert not (local.folder / "new.md").exists()
+    owner("remove", "new", "--scope", "project")
     assert "new.md" not in inspect(remote, "ls-tree", "-r", "--name-only", "main")
-
-
-def test_new_conflict_deleted_during_push_retry(task, tmp_path, monkeypatch):
-    from agent_memory.remote import Remote
-
-    peer = task("peer")
-    owner = task("owner")
-    local = local_client(tmp_path)
-    save(peer, "new", "their note")
-    for name in ("new", "independent"):
-        local.store.mutate(
-            "add",
-            "project",
-            tmp_path / "owner",
-            name,
-            {"title": name, "type": "project", "description": "test"},
-            "mine",
-            [],
-        )
-    original = Remote.git
-    raced = False
-
-    def racing_git(self, *args, **kwargs):
-        nonlocal raced
-        if args[0] == "push" and not raced:
-            raced = True
-            peer("remove", "new", "--scope", "project")
-        return original(self, *args, **kwargs)
-
-    monkeypatch.setattr(Remote, "git", racing_git)
-    local.exchange()
-    peer("sync")
-    assert raced and not (local.folder / "new.md").exists()
-    assert "independent" in get(peer, "independent")
     assert not status(owner)["pending"]
-
-
-def test_interrupted_peer_deletion_then_stale_edit(task, tmp_path, monkeypatch, remote):
-    owner = task("owner")
-    save(owner, "same", "initial")
-    peer = task("peer")
-    peer("remove", "same", "--scope", "project")
-    local = local_client(tmp_path)
-    original = Path.unlink
-
-    def interrupt(path, *args, **kwargs):
-        if path == local.folder / "same.md":
-            raise OSError("stop before removal")
-        return original(path, *args, **kwargs)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(Path, "unlink", interrupt)
-        with pytest.raises(OSError, match="stop before removal"):
-            local.exchange()
-    assert "deletion" in change(owner, "stale edit", status=1).stderr
-    assert "same.md" not in inspect(remote, "ls-tree", "-r", "--name-only", "main")
 
 
 def test_link_existing_handwritten_index(task):
@@ -470,31 +384,6 @@ def test_link_existing_handwritten_index(task):
     owner("project", "link", "rdflib")
     owner("validate")
     assert "Personal notes" in index.read_text()
-
-
-def test_interrupted_import_then_rollback(task, tmp_path, monkeypatch, remote):
-    from agent_memory.projects import Registry
-
-    owner = task("owner")
-    peer = task("peer")
-    first = status(owner)["revision"]
-    save(peer, "new", "from peer")
-    local = local_client(tmp_path)
-    original = Registry.save
-
-    def interrupt(registry):
-        if (local.folder / "new.md").exists():
-            raise OSError("interrupted")
-        original(registry)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(Registry, "save", interrupt)
-        with pytest.raises(OSError, match="interrupted"):
-            local.exchange()
-    git(remote, "update-ref", "refs/heads/main", first)
-    owner("sync", status=1)
-    assert "from peer" in get(owner, "new")
-    assert inspect(remote, "rev-parse", "main").strip() == first
 
 
 def test_task_scope_survives_changed_cwd(task, tmp_path, monkeypatch):
@@ -522,22 +411,22 @@ def test_slow_git_does_not_block_unrelated_writers(task, tmp_path, monkeypatch):
     from threading import Event
 
     from agent_memory import cli
-    from agent_memory.remote import Remote
+    from agent_memory.clone import Clone
 
     owner = task("owner")
     other = tmp_path / "other"
     other.mkdir()
     paused = Event()
     resume = Event()
-    original = Remote.git
+    original = Clone.git
 
     def slow_git(self, *args, **kwargs):
-        if args[0] == "ls-remote":
+        if args[0] == "fetch":
             paused.set()
             assert resume.wait(8)
         return original(self, *args, **kwargs)
 
-    monkeypatch.setattr(Remote, "git", slow_git)
+    monkeypatch.setattr(Clone, "git", slow_git)
     with ThreadPoolExecutor() as pool:
         future = pool.submit(
             cli.run,
@@ -569,37 +458,22 @@ def test_manual_edit_during_apply_survives(task, tmp_path, monkeypatch, operatio
         change(peer, "peer change")
     else:
         peer("remove", "same", "--scope", "project")
-    operation_fn = getattr(sync, operation)
+    original = sync.Clone.fetch
 
-    def race(path, *args, **kwargs):
+    def race(self):
+        tip = original(self)
+        path = local.folder / "same.md"
         path.write_text(path.read_text().replace("original", "manual edit"))
-        operation_fn(path, *args, **kwargs)
+        return tip
 
-    monkeypatch.setattr(sync, operation, race)
-    with pytest.raises(StoreError, match="file changed"):
+    monkeypatch.setattr(sync.Clone, "fetch", race)
+    with pytest.raises(StoreError, match="files changed"):
         local.exchange()
     assert "manual edit" in get(owner, "same")
+    owner("sync", status=1)
+    assert status(owner)["conflicts"] == ["same"]
     if operation == "write":
-        owner("sync", status=1)
-        assert "manual edit" in get(owner, "same")
         assert "peer change" in get(peer, "same")
-
-
-def test_review_cannot_override_deleted_local_copy(task):
-    owner = task("owner")
-    save(owner, "same", "start")
-    peer = task("peer")
-    change(peer, "peer changes")
-    change(owner, "local changes", status=1)
-    folder = Path(json.loads(owner("project", "resolve", "--json").stdout)["path"])
-    (folder / "same.md").unlink()
-    comparison = json.loads(owner("sync", "show", "same", "--json").stdout)
-    assert comparison["local"] is None and comparison["reviewed"] is None
-    owner("sync", "resolve", "same", "--take", "remote", "--reviewed", "none", status=1)
-    assert not (folder / "same.md").exists()
-    owner("sync")
-    peer("sync")
-    assert "same.md" not in peer("list", "--scope", "project").stdout
 
 
 def test_same_project_waits_before_editing(task, tmp_path, monkeypatch, remote):
@@ -616,7 +490,7 @@ def test_same_project_waits_before_editing(task, tmp_path, monkeypatch, remote):
 
     @contextmanager
     def observe_lock(folder):
-        if folder == local.folder:
+        if folder == local.repo.path:
             waiting.set()
         with locked(folder):
             yield
@@ -626,60 +500,59 @@ def test_same_project_waits_before_editing(task, tmp_path, monkeypatch, remote):
         ["update", "same", "--scope", "project", "--body", "first update"]
     )
     with ThreadPoolExecutor() as pool:
-        with locked(local.folder):
+        with locked(local.repo.path):
             future = pool.submit(
                 cli.run, args, tmp_path / "owner-home", tmp_path / "owner", "update"
             )
             assert waiting.wait(10)
-            assert "initial" in get(owner, "same")
+            assert "initial" in (local.folder / "same.md").read_text()
         result = future.result()
     assert "first update" in inspect(
         remote, "show", result["revision"] + ":projects/rdflib/same.md"
     )
 
 
-def test_manual_link_edit_stops_exchange(task, tmp_path, monkeypatch):
+@pytest.mark.parametrize("unlink", [True, False])
+def test_manual_link_edit_stops_exchange(task, tmp_path, monkeypatch, unlink):
+    from agent_memory.clone import Clone
     from agent_memory.files import StoreError
-    from agent_memory.remote import Remote
-
-    task("owner")
-    local = local_client(tmp_path)
-    config = local.store.registry.path
-    original = Remote.prepare
-
-    def edit(self, notes):
-        revision = original(self, notes)
-        data = json.loads(config.read_text())
-        data["projects"][local.folder.name]["link"]["comment"] = "preserve"
-        config.write_text(json.dumps(data))
-        return revision
-
-    monkeypatch.setattr(Remote, "prepare", edit)
-    with pytest.raises(StoreError, match="sync state changed"):
-        local.exchange()
-    assert "preserve" in config.read_text()
-
-
-def test_unlinked_during_push_never_applies_peer_deletion(task, tmp_path, monkeypatch):
-    from agent_memory.files import StoreError
-    from agent_memory.remote import Remote
 
     owner = task("owner")
     save(owner, "same", "original")
     peer = task("peer")
     peer("remove", "same", "--scope", "project")
     local = local_client(tmp_path)
-    config = local.store.registry.path
-    original = Remote.push
+    config = local.home / "config.json"
+    original = Clone.fetch
 
-    def unlink(self, revision):
-        original(self, revision)
+    def edit(self):
+        revision = original(self)
         data = json.loads(config.read_text())
-        del data["projects"][local.folder.name]["link"]
+        record = data["projects"][local.project.id]
+        if unlink:
+            del record["link"]
+        else:
+            record["link"]["comment"] = "preserve"
         config.write_text(json.dumps(data))
+        return revision
 
-    monkeypatch.setattr(Remote, "push", unlink)
+    monkeypatch.setattr(Clone, "fetch", edit)
     with pytest.raises(StoreError, match="link changed"):
         local.exchange()
-    assert "original" in get(owner, "same")
-    assert not status(owner)["linked"]
+    assert "original" in (local.folder / "same.md").read_text()
+    if not unlink:
+        assert "preserve" in config.read_text()
+
+
+def test_compatible_line_edits_merge_without_timestamp_conflict(task):
+    owner = task("owner")
+    body = "first\nsecond\nthird\nfourth\nlast"
+    save(owner, "same", body)
+    peer = task("peer")
+    change(owner, body.replace("first", "FIRST"))
+    change(peer, body.replace("last", "LAST"))
+    owner("sync")
+    text = get(owner, "same")
+    assert "FIRST" in text and "LAST" in text and "at:" not in text
+    audit = json.loads(owner("audit", "--scope", "project", "--json").stdout)
+    assert audit["memories"][0]["modified"]
