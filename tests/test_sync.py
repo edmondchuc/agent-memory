@@ -568,3 +568,63 @@ def test_emptied_store_never_becomes_a_mass_deletion(task, remote):
         owner(*args, status=1)
     save(owner, "new", "blocked", status=1)
     assert "important" in inspect(remote, "show", "main:projects/rdflib/same.md")
+
+
+def test_post_rebase_index_survives_push_failure(task, remote):
+    owner = task("owner")
+    save(owner, "one", "first")
+    peer = task("peer")
+    peer("remove", "one", "--scope", "project")
+    save(peer, "two", "second")
+    hook = remote / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o700)
+    save(owner, "local", "pending", status=1)
+    result = owner("bootstrap", "--role", "primary").stdout
+    assert "one.md" not in result and "two.md" in result and "local.md" in result
+    owner("validate")
+
+
+def test_conflict_filters_index_but_keeps_unrelated_edits_visible(task):
+    owner = task("owner")
+    save(owner, "same", "old")
+    save(owner, "other", "first")
+    peer = task("peer")
+    peer("remove", "same", "--scope", "project")
+    peer("update", "other", "--scope", "project", "--body", "new")
+    change(owner, "stale", status=1)
+    assert status(owner)["conflicts"] == ["same"]
+    index = Path(status(owner)["checkout"]) / "projects/rdflib/index.md"
+    assert "same.md" not in index.read_text()
+    assert "first" in get(owner, "other")
+    owner("validate")
+
+
+@pytest.mark.parametrize("remove", [True, False])
+def test_interrupted_integration_recovers_against_deletion(
+    task, tmp_path, monkeypatch, remove
+):
+    from agent_memory.clone import Clone
+
+    owner = task("owner")
+    peer = task("peer")
+    save(peer, "new", "peer")
+    if remove:
+        owner("sync")
+        peer("remove", "new", "--scope", "project")
+    local = local_client(tmp_path)
+    original = Clone.integrate
+
+    def interrupt(self, tip):
+        original(self, tip)
+        raise OSError("interrupted after integration")
+
+    monkeypatch.setattr(Clone, "integrate", interrupt)
+    with pytest.raises(OSError, match="interrupted"):
+        local.exchange()
+    if not remove:
+        peer("remove", "new", "--scope", "project")
+    owner("sync")
+    assert "new.md" not in owner("bootstrap", "--role", "primary").stdout
+    assert not status(owner)["recovery_pending"]
+    owner("validate")

@@ -185,16 +185,7 @@ class Sync:
         interrupted = busy(repo.path)
         hidden = conflicts(repo.path)
         if interrupted:
-            hidden.update(
-                repo.ids(
-                    set(
-                        repo.git("diff", "--name-only", "-z", "--diff-filter=U").split(
-                            "\0"
-                        )
-                    )
-                    - {""}
-                )
-            )
+            hidden.update(repo.unmerged())
         return {
             "linked": self.key,
             "checkout": str(repo.path),
@@ -208,18 +199,28 @@ class Sync:
         with locked(self.repo.path):
             return self.exchange_locked()
 
+    def refresh_index(self) -> None:
+        lines = okf.listing(self.folder, hidden=conflicts(self.repo.path))
+        okf.index_update(self.folder, self.key, lines).save()
+
     def exchange_locked(self) -> dict:
         self.check()
         repo = self.repo
         repo.pending()
         repo.commit()
+        self.refresh_index()
         for attempt in range(3):
             tip = repo.fetch()
             self.check()
             if repo.dirty():
                 raise StoreError("local files changed during sync, retry after review")
             if tip:
-                repo.integrate(tip)
+                try:
+                    repo.integrate(tip)
+                finally:
+                    if not busy(repo.path):
+                        self.check()
+                        self.refresh_index()
             self.check()
             try:
                 repo.publish()
@@ -227,7 +228,7 @@ class Sync:
                 if attempt == 2:
                     raise
             else:
-                okf.index_update(self.folder, self.key, okf.listing(self.folder)).save()
+                self.refresh_index()
                 return self.status()
         raise StoreError("sync retry limit reached")
 

@@ -61,6 +61,11 @@ def parse(text: str) -> tuple[dict[str, Any], str]:
     return meta, body
 
 
+def check_markers(text: str) -> None:
+    if re.search(r"^<{7} .*?^={7}$.*?^>{7} ", text, re.MULTILINE | re.DOTALL):
+        raise StoreError("unresolved Git markers in memory concept")
+
+
 def sources(meta: dict) -> list:
     values = meta.get("sources", [])
     return values if isinstance(values, list) else [values]
@@ -95,6 +100,7 @@ def revise(
     if not isinstance(generated, dict):
         raise StoreError("invalid generated metadata")
     if linked:
+        check_markers(body)
         generated.setdefault("by", "process:agent-memory")
     else:
         generated.update(

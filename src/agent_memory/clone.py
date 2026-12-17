@@ -147,8 +147,15 @@ class Clone(Git):
                 continue
             text = self.git("show", f"{ref}:{name}")
             okf.parse(text)
-            if re.search(r"^<{7} .*?^={7}$.*?^>{7} ", text, re.MULTILINE | re.DOTALL):
-                raise StoreError("unresolved Git markers in memory concept")
+            okf.check_markers(text)
+
+    def last_modified(self, name: str) -> str:
+        return self.git(
+            "log", "-1", "--format=%cI", "HEAD", "--", self.prefix + name + ".md"
+        ).strip()
+
+    def unmerged(self) -> set[str]:
+        return self.ids(paths(self.git("diff", "--name-only", "-z", "--diff-filter=U")))
 
     def verify_checkout(self) -> None:
         if busy(self.path):
@@ -218,7 +225,10 @@ class Clone(Git):
             raise StoreError(
                 "missing linked project directory, restore it before syncing"
             )
-        okf.lines_for(okf.concepts(self.folder))
+        notes = okf.concepts(self.folder)
+        okf.lines_for(notes)
+        for text in notes.values():
+            okf.check_markers(text)
         if self.git("diff", "--cached", "--name-only", "-z"):
             raise StoreError("finish the staged changes in the memory clone first")
         names = self.untracked() if initial else self.dirty()
@@ -235,27 +245,44 @@ class Clone(Git):
                 "chore(memory): initialise memory repository",
             )
 
-    def integrate(self, tip: str) -> None:
-        marker = notice(self.path)
-        if self.ancestor(tip, "HEAD"):
-            return
-        # Rebase stops at the first conflict. Later commits may contain
-        # stale copies of other concepts deleted or edited upstream.
-        incoming = paths(
+    def changes(self, commits: str, kind: str = "AMD") -> set[str]:
+        changed = paths(
             self.git(
                 "log",
                 "--format=",
                 "--name-only",
                 "--no-renames",
+                f"--diff-filter={kind}",
                 "-z",
-                f"HEAD..{tip}",
+                commits,
                 "--",
                 self.prefix,
             )
         )
-        potential = (self.pending() | set(okf.concepts(self.folder))) & {
-            Path(name).stem for name in incoming
+        return {
+            Path(name).stem for name in changed if Path(name).stem not in okf.RESERVED
         }
+
+    def integrate(self, tip: str) -> None:
+        marker = notice(self.path)
+        if self.ancestor(tip, "HEAD"):
+            return
+        # Git stops at the first conflict and abort restores the whole
+        # checkout, including files already removed by a peer.
+        pending = self.pending()
+        incoming = f"HEAD..{tip}"
+        deleted = self.changes(incoming, "D") & set(okf.concepts(self.folder))
+        if deleted:
+            live = paths(
+                self.git("ls-tree", "--name-only", "-r", "-z", tip, "--", self.prefix)
+            )
+            deleted -= {Path(name).stem for name in live}
+        potential = deleted | (pending & self.changes(incoming))
+        if deleted and deleted & self.changes(f"{tip}..HEAD", "A"):
+            self.record_conflicts(tip, potential)
+            raise StoreError(
+                "conflict: upstream removed an independently added memory. Review local commits with git rebase -i origin/main before publishing"
+            )
         if conflicts(self.path):
             upstream = json.loads(read(marker))["upstream"]
             if not self.ancestor(upstream, "HEAD"):
@@ -275,10 +302,10 @@ class Clone(Git):
                 UPSTREAM,
             )
         except StoreError as exc:
-            names = paths(self.git("diff", "--name-only", "-z", "--diff-filter=U"))
+            names = self.unmerged()
             if not names or not busy(self.path):
                 raise
-            ids = self.record_conflicts(tip, self.ids(names) | potential)
+            ids = self.record_conflicts(tip, names | potential)
             self.git("rebase", "--abort")
             raise StoreError(
                 f"conflicting memories: {', '.join(ids)}. Run git rebase --reapply-cherry-picks origin/main in {self.path}"

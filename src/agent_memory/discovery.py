@@ -82,14 +82,7 @@ def audit(
             {
                 "id": name,
                 "type": meta["type"],
-                "modified": repo.git(
-                    "log",
-                    "-1",
-                    "--format=%cI",
-                    "HEAD",
-                    "--",
-                    repo.prefix + name + ".md",
-                ).strip()
+                "modified": repo.last_modified(name)
                 if repo
                 else str(generated.get("at", ""))
                 if isinstance(generated, dict)
@@ -102,7 +95,7 @@ def audit(
     return {
         "scope": scope,
         "mode": mode,
-        "index": str(folder / "index.md"),
+        "index": None if hidden else str(folder / "index.md"),
         "index_bytes": index_bytes,
         "oversized": index_bytes > size,
         "memories": notes,

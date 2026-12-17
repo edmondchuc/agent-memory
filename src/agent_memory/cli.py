@@ -296,6 +296,8 @@ def run(args: argparse.Namespace, home: Path, cwd: Path, command: str) -> dict:
             path = okf.concept_path(folder, args.id)
             text = read(path)
             okf.parse(text)
+            if project and store.registry.native(project.id):
+                okf.check_markers(text)
             return {"content": text}
         client = sync.client(store, cwd) if args.scope == "project" else None
         if client:

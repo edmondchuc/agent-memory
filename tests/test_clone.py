@@ -152,6 +152,21 @@ def test_global_excludes_do_not_discard_concepts(clones, tmp_path):
 
 def test_unresolved_text_markers_cannot_be_pushed(clones):
     repo = clones("owner")
-    put(repo, "conflict", "<<<<<<< HEAD\nfirst\n=======\nsecond\n>>>>>>> change")
     with pytest.raises(StoreError, match="markers"):
-        repo.publish()
+        put(repo, "conflict", "<<<<<<< HEAD\nfirst\n=======\nsecond\n>>>>>>> change")
+    assert not repo.outgoing()
+
+
+def test_concurrent_add_then_forget_blocks_offline_recreation(clones, monkeypatch):
+    left = clones("left")
+    right = clones("right")
+    put(left, "same", "shared")
+    left.publish()
+    (left.folder / "same.md").unlink()
+    left.commit()
+    left.publish()
+    monkeypatch.setenv("GIT_AUTHOR_DATE", "2001-01-01T12:00:00+00:00")
+    put(right, "same", "shared")
+    with pytest.raises(StoreError, match="conflict"):
+        right.integrate(right.fetch())
+    assert conflicts(right.path) == {"same"}
