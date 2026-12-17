@@ -1,0 +1,93 @@
+import pytest
+from conftest import git
+
+from agent_memory import okf
+from agent_memory.clone import Clone, conflicts
+from agent_memory.files import StoreError
+from agent_memory.git import Rejected
+
+
+@pytest.fixture
+def clones(tmp_path):
+    origin = tmp_path / "memory.git"
+    git(tmp_path, "init", "--bare", "-b", "main", origin)
+
+    def make(name, key="one"):
+        path = tmp_path / name
+        path.mkdir()
+        repo = Clone(path, str(origin), key)
+        repo.create()
+        tip = repo.fetch()
+        if tip:
+            repo.git("checkout", "-B", "main", tip)
+        else:
+            repo.commit(initial=True)
+            repo.publish()
+        repo.folder.mkdir(parents=True, exist_ok=True)
+        (repo.folder / "index.md").write_text("local index")
+        return repo
+
+    return make
+
+
+def note(body):
+    return okf.render(
+        {"title": "Test", "description": "Memory", "type": "project"}, body
+    )
+
+
+def put(repo, name, body):
+    (repo.folder / (name + ".md")).write_text(note(body))
+    repo.commit()
+
+
+def test_independent_commits_and_sparse_checkout(clones):
+    left = clones("left")
+    right = clones("right")
+    put(left, "a", "ours")
+    put(right, "b", "theirs")
+    left.publish()
+    with pytest.raises(Rejected):
+        right.publish()
+    tip = right.fetch()
+    assert right.pending() == {"b"}
+    right.integrate(tip)
+    right.publish()
+    assert not right.pending()
+    assert set(okf.concepts(right.folder)) == {"a", "b"}
+    assert "index.md" not in right.git("ls-files")
+    other = clones("other", "two")
+    assert not (other.path / "projects/one").exists()
+    put(other, "a", "unrelated")
+    other.publish()
+    assert okf.concepts(clones("again").folder) == okf.concepts(right.folder)
+
+
+def test_rebase_aborts_conflict_and_keeps_deletion(clones):
+    left = clones("left")
+    put(left, "a", "original")
+    left.publish()
+    right = clones("right")
+    (left.folder / "a.md").unlink()
+    left.commit()
+    left.publish()
+    put(right, "a", "stale")
+    before = right.git("rev-parse", "HEAD")
+    with pytest.raises(StoreError, match="conflict"):
+        right.integrate(right.fetch())
+    assert conflicts(right.path) == {"a"}
+    assert right.git("rev-parse", "HEAD") == before
+    assert not right.dirty()
+    with pytest.raises(StoreError, match="conflict"):
+        right.integrate(right.fetch())
+
+
+def test_foreign_commits_even_if_reverted_are_blocked(clones):
+    repo = clones("owner")
+    (repo.path / "secret").write_text("private")
+    repo.git("add", "--sparse", "secret")
+    repo.git("commit", "-m", "test: accidental commit")
+    repo.git("revert", "--no-edit", "HEAD")
+    with pytest.raises(StoreError):
+        repo.publish()
+    assert repo.git("rev-parse", "origin/main") == repo.git("rev-parse", "HEAD~2")
