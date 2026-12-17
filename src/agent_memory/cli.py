@@ -1,7 +1,6 @@
 """User-facing command line and JSON output."""
 
 import argparse
-import json
 import os
 import shutil
 import sys
@@ -417,10 +416,10 @@ def main() -> int:
         else:
             print(terminal(f"error: {exc}"), file=sys.stderr)
             if as_json:
-                print(json.dumps({"error": str(exc)}))
+                sys.stdout.buffer.write(discovery.json_line({"error": str(exc)}))
             return 1
     if as_json:
-        print(json.dumps(data, ensure_ascii=False))
+        sys.stdout.buffer.write(discovery.json_line(data))
     else:
         display(data)
     return int(bool(data.get("errors")))

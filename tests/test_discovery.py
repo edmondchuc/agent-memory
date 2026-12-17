@@ -38,6 +38,17 @@ def test_unlinked_task_never_gets_local_context(cli, add, repo, role):
     cli("list", "--scope", "project", cwd=repo, **env, status=1)
 
 
+def test_discovery_budget_counts_escaped_path_bytes():
+    from agent_memory.discovery import bounded, json_line
+
+    scopes = {"global": {"entries": "café", "index": "/store\udc80/index.md"}}
+    line = json_line(scopes)
+    assert json.loads(line.decode("utf-8")) == scopes
+    assert bounded(scopes, len(line)) == scopes
+    smaller = bounded(scopes, len(line) - 1)
+    assert len(json_line(smaller)) < len(line)
+
+
 def test_discovery_and_audit(cli, add, home, repo):
     cli("init")
     for name in ("a", "b", "c"):

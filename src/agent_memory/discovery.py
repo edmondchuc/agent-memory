@@ -17,11 +17,18 @@ def budget(value: str) -> int:
     return size
 
 
+def json_line(data: dict) -> bytes:
+    """Count and emit the same UTF-8 bytes, escaping undecodable path bytes."""
+    return (json.dumps(data, ensure_ascii=False) + "\n").encode(
+        "utf-8", errors="backslashreplace"
+    )
+
+
 def bounded(scopes: dict, size: int) -> dict:
     """Keep pointers for both scopes first, then prefer complete project listings."""
 
     def fits(data: dict) -> bool:
-        return len(json.dumps(data, ensure_ascii=False).encode()) + 1 <= size
+        return len(json_line(data)) <= size
 
     result: dict = {}
     # Reserve both counts before upgrading either scope to a hint or index.

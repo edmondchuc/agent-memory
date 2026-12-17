@@ -226,7 +226,8 @@ def test_doctor_works_without_git_or_a_user_home(cli, tmp_path):
 
 
 def test_unresolvable_memory_home(cli, tmp_path):
-    invalid = "~agent-memory-missing-user-" + "x" * 80 + "/store"
+    # An undecodable filesystem byte must round-trip through UTF-8 JSON.
+    invalid = "~agent-memory-missing-user-" + "x" * 80 + "/store\udc80"
     env = {"AGENT_MEMORY_HOME": invalid}
     result = cli("doctor", "--json", status=1, **env)
     info = json.loads(result.stdout)
