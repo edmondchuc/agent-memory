@@ -25,11 +25,7 @@ def cli(tmp_path, home):
             text=True,
             capture_output=True,
             env={
-                **{
-                    k: v
-                    for k, v in os.environ.items()
-                    if not k.startswith("AGENT_MEMORY_")
-                },
+                "PATH": os.environ.get("PATH", os.defpath),
                 "AGENT_MEMORY_HOME": str(home),
                 "HOME": str(tmp_path),
                 "GIT_CEILING_DIRECTORIES": str(tmp_path.parent),
