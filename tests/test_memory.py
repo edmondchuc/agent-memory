@@ -359,22 +359,36 @@ def test_changed_index_is_not_overwritten(cli, home):
     assert update.path.read_text() == "Handwritten note"
 
 
-def test_no_project_no_memory(cli, home, add):
+MEMORY_COMMANDS = (
+    ("list",),
+    ("audit",),
+    ("get", "style"),
+    ("remove", "style"),
+    ("update", "style", "--body", "personal"),
+    (
+        "add",
+        "secret",
+        "--type",
+        "user",
+        "--title",
+        "Personal",
+        "--description",
+        "Mine",
+        "--body",
+        "private",
+    ),
+)
+
+
+def test_no_project_no_memory(cli, home):
     cli("init")
     bundle = home / "memory"
     assert not (bundle / "global").exists()
     assert "global" not in (bundle / "index.md").read_text()
     before = snapshot(home)
     assert json.loads(cli("bootstrap", "--role", "primary", "--json").stdout) == {}
-    for args in (
-        ("list",),
-        ("audit",),
-        ("get", "style"),
-        ("remove", "style"),
-        ("update", "style", "--body", "new"),
-    ):
+    for args in MEMORY_COMMANDS:
         assert "unregistered project" in cli(*args, status=1).stderr
-    assert "unregistered project" in add(status=1).stderr
     assert snapshot(home) == before
 
 
@@ -383,25 +397,7 @@ def test_scope_flag_is_rejected_before_store_access(cli, add, home, scope):
     init_project(cli)
     add()
     before = snapshot(home)
-    for args in (
-        ("list",),
-        ("audit",),
-        ("get", "style"),
-        ("remove", "style"),
-        ("update", "style", "--body", "personal"),
-        (
-            "add",
-            "secret",
-            "--type",
-            "user",
-            "--title",
-            "Personal",
-            "--description",
-            "Mine",
-            "--body",
-            "private",
-        ),
-    ):
+    for args in MEMORY_COMMANDS:
         assert "--scope" in cli(*args, "--scope", scope, status=2).stderr
     assert snapshot(home) == before
 

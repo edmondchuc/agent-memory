@@ -103,28 +103,19 @@ def test_concurrent_cloud_tasks_and_local_roundtrip(task, remote):
     fresh("validate")
 
 
-def test_cross_project_exclusion_and_modes(task, remote):
-    left = task("left")
+def test_cross_project_exclusion_and_modes(task, remote, tmp_path):
+    left = task("left", link=False)
+    old = tmp_path / "left-home" / "memory" / "global"
+    old.mkdir()
+    (old / "secret.md").write_text(
+        "---\ntitle: Personal\ntype: user\ndescription: Private\n---\npersonal only\n"
+    )
+    left("project", "link", "rdflib")
     right = task("right", "prez")
     save(left, "same", "RDFLib only")
     save(right, "same", "Prez only")
     before = inspect(remote, "rev-parse", "main:projects/prez")
-    left(
-        "add",
-        "secret",
-        "--scope",
-        "global",
-        "--title",
-        "Personal",
-        "--description",
-        "Private",
-        "--type",
-        "user",
-        "--body",
-        "personal only",
-        status=2,
-    )
-    change(left, "updated")
+    left("update", "same", "--body", "updated", "--description", "RDFLib")
     assert before == inspect(remote, "rev-parse", "main:projects/prez")
     assert "Prez only" in get(right, "same")
     assert "updated" in get(left, "same")
@@ -133,9 +124,11 @@ def test_cross_project_exclusion_and_modes(task, remote):
         "projects/prez/same.md",
         "projects/rdflib/same.md",
     }
-    assert "personal only" not in inspect(
-        remote, "show", "main:projects/rdflib/same.md"
-    )
+    assert "personal only" not in inspect(remote, "log", "-p", "--all")
+    for run, description in ((left, "RDFLib"), (right, "a fact")):
+        preview = json.loads(run("bootstrap", "--role", "primary", "--json").stdout)
+        assert set(preview) == {"project"}
+        assert preview["project"]["entries"] == f"- [same](same.md) — {description}"
     for role in ("cloud", "scheduled"):
         env = {"AGENT_MEMORY_ROLE": role, "AGENT_MEMORY_MODE": "read-only"}
         data = json.loads(left("bootstrap", "--json", **env).stdout)
