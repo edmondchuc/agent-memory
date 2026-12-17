@@ -4,40 +4,44 @@ A local-first Markdown memory store for coding agents. Use the CLI directly or c
 
 Local use requires no plugin, hook, remote service or model call. [Git sync](#optional-git-sync) is optional and enabled per project.
 
-## Try it locally
+## Quick start
 
-Use Python 3.15+ with `uv` on Linux or macOS. From this checkout, run the example in a subshell to keep the demo separate from your real memory.
+### Install the CLI
 
-```sh
-uv sync --locked
-(
-  export AGENT_MEMORY_HOME="$(mktemp -d)/store"
-  uv run agent-memory init
-  uv run agent-memory add --scope project release-checks --type feedback \
-    --title 'Release checks' --description 'Test installation offline.' \
-    --body 'Before each release, check that the wheel installs offline.'
-  uv run agent-memory bootstrap --cwd "$PWD" --role primary
-  uv run agent-memory get --scope project release-checks
-  uv run agent-memory validate
-)
-```
-
-Git projects share memory across the checkout and its linked worktrees. A separate clone or a new canonical location gets its own identity. Outside Git, register a root with `agent-memory project init PATH` before saving project memories. The closest registered ancestor wins. Check the current selection with `agent-memory project resolve`.
-
-## Install the CLI
-
-From the repository root, run the following once with Python 3.15+ and `uv` on Linux or macOS.
+You'll need [uv](https://docs.astral.sh/uv/getting-started/installation/) on Linux or macOS. The CLI requires Python 3.15 or newer. From the root of this checkout, run
 
 ```sh
-uv tool install .
-agent-memory --help
+uv tool install --python 3.15 .
 agent-memory init
 agent-memory doctor
 ```
 
+After the first PyPI release, you can install from any directory with `uv tool install --python 3.15 agent-memory` and run the same two setup commands. If your shell cannot find `agent-memory`, run `uv tool update-shell` and open a new terminal.
+
+`doctor` should print `Store is valid.` You can now [connect an agent](#connect-an-agent) or use the CLI directly. Run `agent-memory --help` to see all commands.
+
 The default memory home is `~/.agents/agent-memory/`. Set `AGENT_MEMORY_HOME` in each environment that should share the store, or pass `--home PATH` per command. Give each agent only the access it needs.
 
 `agent-memory doctor --json` reports the selected home, Python version, Git executable path (or `null`), access mode and store validation errors. It runs locally without reading agent configuration. The former `skill_installed` and `rule_detected` fields have been removed. Uninstalling the CLI with `uv tool uninstall agent-memory` leaves your memories intact.
+
+### Try it locally
+
+From any Git checkout, save and retrieve a project memory in a temporary store. The subshell keeps the demo separate from your real memories.
+
+```sh
+(
+  export AGENT_MEMORY_HOME="$(mktemp -d)/store"
+  agent-memory init
+  agent-memory add --scope project release-checks --type feedback \
+    --title 'Release checks' --description 'Test installation offline.' \
+    --body 'Before each release, check that the wheel installs offline.'
+  agent-memory bootstrap --cwd "$PWD" --role primary
+  agent-memory get --scope project release-checks
+  agent-memory validate
+)
+```
+
+Git projects share memory across the checkout and its linked worktrees. A separate clone or a new canonical location gets its own identity. Outside Git, register a root with `agent-memory project init PATH` before saving project memories. The closest registered ancestor wins. Check the current selection with `agent-memory project resolve`.
 
 ## Connect an agent
 
