@@ -61,8 +61,9 @@ def git_common_dir(cwd: Path, roots: list[Path]) -> Path | None:
         return None
     # Ignore an inherited checkout, for example when called from a Git hook.
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    # Do not allow a damaged nested checkout to resolve to an enclosing repo.
-    env["GIT_CEILING_DIRECTORIES"] = str(marker.parent.parent)
+    # Bind Git to the marker we found. A damaged nested checkout must never
+    # fall back to its parent, even if a directory name contains os.pathsep.
+    env["GIT_DIR"] = str(marker)
     try:
         result = subprocess.run(
             ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],

@@ -89,10 +89,11 @@ def test_collision_never_adopts_existing_store(cli, repo, add):
     assert (directory / "index.md").read_text() == "untouched"
 
 
-def test_broken_nested_repo_never_reads_parent(cli, add, repo):
+@pytest.mark.parametrize("child", ["child", "part:one/nested"])
+def test_broken_nested_repo_never_reads_parent(cli, add, repo, child):
     cli("init")
     add("outer-only", cwd=repo)
-    nested = repo / "child"
+    nested = repo / child
     (nested / ".git").mkdir(parents=True)
     result = cli("bootstrap", "--role", "primary", cwd=nested)
     assert "outer-only" not in result.stdout
