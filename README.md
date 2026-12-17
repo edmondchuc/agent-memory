@@ -8,15 +8,15 @@ Local use requires no plugin, hook, remote service or model call. [Git sync](#op
 
 ### Install the CLI
 
-You'll need [uv](https://docs.astral.sh/uv/getting-started/installation/) on Linux or macOS. The CLI requires Python 3.15 or newer. From the root of this checkout, run
+You'll need [uv](https://docs.astral.sh/uv/getting-started/installation/) and Git on Linux or macOS. The CLI requires Python 3.15 or newer. Install directly from GitHub in any directory.
 
 ```sh
-uv tool install --python 3.15 .
+uv tool install --python 3.15 git+https://github.com/edmondchuc/agent-memory.git
 agent-memory init
 agent-memory doctor
 ```
 
-After the first PyPI release, you can install from any directory with `uv tool install --python 3.15 agent-memory` and run the same two setup commands. If your shell cannot find `agent-memory`, run `uv tool update-shell` and open a new terminal.
+To install your local checkout instead, run `uv tool install --python 3.15 .` from the repository root. If your shell cannot find `agent-memory`, run `uv tool update-shell` and open a new terminal.
 
 `doctor` should print `Store is valid.` You can now [connect an agent](#connect-an-agent) or use the CLI directly. Run `agent-memory --help` to see all commands.
 
