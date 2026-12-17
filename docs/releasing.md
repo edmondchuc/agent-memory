@@ -12,7 +12,7 @@ version for both the tag and the release title, for example `0.1.0`.
    heading below **Unreleased**. Include the pinned install command and any
    migration steps. Use absolute links so the notes work on GitHub Releases.
 2. Set the version in `pyproject.toml`, run `uv lock` and update the pinned
-   version in the [quick start](../README.md#install-the-cli). Commit the
+   version in the [quick start](../README.md#quick-start). Commit the
    changes on `main` and start from a clean working tree.
 3. Check the version, run the tests and build in a fresh output directory.
    Run the commands below from the repository root in the same shell.

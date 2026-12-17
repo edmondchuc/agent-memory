@@ -4,9 +4,11 @@ Codex can use the shared skill and a short startup instruction without a plugin 
 
 ## Install the skill
 
-[Install the CLI and initialise the store](../../README.md#install-the-cli) first. Make sure Codex can run `agent-memory` on its `PATH` and has access to the intended memory home. If you set `AGENT_MEMORY_HOME`, use the same value in your shell and Codex.
+[Install the CLI and initialise the store](../../README.md#quick-start) first. Make sure Codex can run `agent-memory` on its `PATH` and has access to the intended memory home. If you set `AGENT_MEMORY_HOME`, use the same value in your shell and Codex.
 
-From the agent-memory source checkout, run the following for a new installation. The second command stops before copying if the destination already exists. For an existing installation, compare the [shared skill](../../skills/agent-memory/SKILL.md) with your installed copy and preserve any local edits.
+If you installed with `uv tool`, save the [shared skill](../../skills/agent-memory/SKILL.md) as `$HOME/.agents/skills/agent-memory/SKILL.md`. Create the directory if needed. If the file already exists, compare the two copies and preserve any local edits.
+
+If you have the agent-memory source checkout, you can install the skill from its root with these commands. They stop before copying if the destination already exists.
 
 ```sh
 mkdir -p "${HOME:?Set HOME before installing}/.agents/skills" &&
@@ -43,7 +45,7 @@ Start a fresh session. If the skill is missing from the skill selector, check th
 
 Use a private task home and install the CLI, skill and instruction in the cloud environment. Each independent task needs its own memory checkout. For Git access, use the environment's configured authentication. Check that the running task can fetch from and push to the private memory repository. Access to the source project alone may be insufficient. See [Codex Cloud environments](https://learn.chatgpt.com/docs/environments/cloud-environments).
 
-1. During setup, before enabling the restricted task role, [link the project](../../README.md#link-a-project) from its source checkout. Linking immediately publishes existing project concepts. Use a disposable memory remote and synthetic memories for testing.
+1. During setup, before enabling the restricted task role, [link the project](../git-sync.md#link-a-project) from its source checkout. Linking immediately publishes existing project concepts. Use a disposable memory remote and synthetic memories for testing.
 2. Set `AGENT_MEMORY_ROLE=cloud` in the task environment. Set `AGENT_MEMORY_PROJECT` to the linked key, such as `rdflib`. Use `AGENT_MEMORY_MODE=read-only` for local inspection without refresh or publication.
 3. Before the workspace expires, check `agent-memory sync status` and report pending commits or conflicts. A local commit in a disposable workspace can be lost.
 
